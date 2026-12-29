@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,9 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
@@ -28,23 +32,19 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Summarize
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +62,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.FrostedGlassCard
+import com.example.ui.theme.GlassActionButton
+import com.example.ui.theme.GlassBadge
+import com.example.ui.theme.GlassScreenBackground
+import com.example.ui.theme.liquidGlassFilterChipBorder
+import com.example.ui.theme.liquidGlassFilterChipColors
+import com.example.ui.theme.liquidGlassTextFieldColors
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.example.utils.ImageProcessor
 import com.example.utils.ShareExportHelper
@@ -70,16 +77,27 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun GeminiAiStudioScreen(
-    viewModel: DocuScanViewModel
+    viewModel: DocuScanViewModel,
+    initialDocumentId: String? = null,
+    onBack: () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
+
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val documents by viewModel.filteredDocuments.collectAsStateWithLifecycle()
+    val documents by viewModel.allDocuments.collectAsStateWithLifecycle()
     val aiState by viewModel.aiState.collectAsStateWithLifecycle()
 
-    var selectedDocIndex by remember { mutableIntStateOf(0) }
-    val activeDoc = documents.getOrNull(selectedDocIndex)
+    var selectedDocId by remember(initialDocumentId) { mutableStateOf(initialDocumentId) }
+    LaunchedEffect(initialDocumentId, documents) {
+        if (selectedDocId == null && documents.isNotEmpty()) {
+            selectedDocId = documents.first().id
+        } else if (initialDocumentId != null && documents.any { it.id == initialDocumentId }) {
+            selectedDocId = initialDocumentId
+        }
+    }
+    val activeDoc = documents.firstOrNull { it.id == selectedDocId } ?: documents.firstOrNull()
 
     var customPrompt by remember {
         mutableStateOf("Analyze this document thoroughly: summarize key clauses, verify any numbers or totals, and highlight action items.")
@@ -93,138 +111,193 @@ fun GeminiAiStudioScreen(
                 val bmp = ImageProcessor.loadBitmapFromUri(context, uri, maxDim = 1800)
                 if (bmp != null) {
                     viewModel.setAiUploadedBitmap(bmp)
-                    viewModel.showStatus("Loaded photo for Gemini Vision (gemini-4-argon)")
+                    viewModel.showStatus("Loaded photo for Gemini Vision")
                 }
             }
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
+    GlassScreenBackground {
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("ai_studio_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "AI Document Studio",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                GlassBadge(text = "GEMINI")
+                            }
+                            Text(
+                                text = "OCR cleanup, vision analysis & deep summaries",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Document & Image Source Selector Card
+                val chipColors = liquidGlassFilterChipColors()
+                FrostedGlassCard(
+                    cornerRadius = 20.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Text(
-                            text = "Gemini Document AI Studio",
-                            style = MaterialTheme.typography.titleLarge,
+                            text = "1. Select Source Document or Upload Photo",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "Vision (gemini-4-argon) • High Thinking • Fast Lite (gemini-3.1-flash-lite)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Document & Image Source Selector Card
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "1. Select Source Document or Upload Photo",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
 
-                    if (documents.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            documents.take(6).forEachIndexed { idx, doc ->
-                                FilterChip(
-                                    selected = selectedDocIndex == idx,
-                                    onClick = { selectedDocIndex = idx },
-                                    label = { Text(doc.title, maxLines = 1) }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("ai_upload_image_button")
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upload Photo for Vision")
-                        }
-
-                        if (activeDoc != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    scope.launch {
-                                        val bmp = ImageProcessor.loadBitmapFromPath(activeDoc.thumbnailPath)
-                                        if (bmp != null) {
-                                            viewModel.setAiUploadedBitmap(bmp)
-                                            viewModel.showStatus("Loaded page image from \"${activeDoc.title}\"")
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
+                        if (documents.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.ImageSearch, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Use Doc Thumbnail")
+                                documents.take(8).forEach { doc ->
+                                    val selected = activeDoc?.id == doc.id
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { selectedDocId = doc.id },
+                                        shape = CircleShape,
+                                        colors = chipColors,
+                                        border = liquidGlassFilterChipBorder(selected),
+                                        label = { Text(doc.title, maxLines = 1) }
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (aiState.uploadedBitmap != null) {
-                        Image(
-                            bitmap = aiState.uploadedBitmap!!.asImageBitmap(),
-                            contentDescription = "Uploaded image for Gemini Vision",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassActionButton(
+                                text = "Upload Photo",
+                                icon = Icons.Default.PhotoLibrary,
+                                isPrimary = false,
+                                onClick = {
+                                    photoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_upload_image_button")
+                            )
+
+                            if (activeDoc != null) {
+                                GlassActionButton(
+                                    text = "Use Thumbnail",
+                                    icon = Icons.Default.ImageSearch,
+                                    isPrimary = false,
+                                    onClick = {
+                                        scope.launch {
+                                            val bmp = ImageProcessor.loadBitmapFromPath(activeDoc.thumbnailPath)
+                                            if (bmp != null) {
+                                                viewModel.setAiUploadedBitmap(bmp)
+                                                viewModel.showStatus("Loaded page image from \"${activeDoc.title}\"")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        if (aiState.uploadedBitmap != null) {
+                            Image(
+                                bitmap = aiState.uploadedBitmap!!.asImageBitmap(),
+                                contentDescription = "Uploaded image for Gemini Vision",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                        }
                     }
                 }
-            }
 
-            // Custom Prompt Input
-            OutlinedTextField(
-                value = customPrompt,
-                onValueChange = { customPrompt = it },
-                label = { Text("Prompt / Task Instruction") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("ai_studio_prompt_input"),
-                minLines = 2,
-                maxLines = 4
-            )
+                // Custom Prompt Input
+                OutlinedTextField(
+                    value = customPrompt,
+                    onValueChange = { customPrompt = it },
+                    label = { Text("Prompt / Task Instruction") },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = liquidGlassTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_studio_prompt_input"),
+                    minLines = 2,
+                    maxLines = 4
+                )
+
+                // One-Tap Translate OCR Shortcuts
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Quick Translate OCR",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Spanish", "French", "Urdu", "Arabic", "Hindi", "German", "Chinese").forEach { lang ->
+                            androidx.compose.material3.AssistChip(
+                                onClick = {
+                                    val docText = activeDoc?.ocrText?.ifBlank { activeDoc.title } ?: customPrompt
+                                    viewModel.runGeneralDocumentTask(
+                                        doc = activeDoc,
+                                        text = docText,
+                                        instruction = "Translate the following document text accurately into $lang, preserving layout and line breaks."
+                                    )
+                                },
+                                label = { Text(lang) },
+                                modifier = Modifier.testTag("ai_translate_${lang.lowercase()}")
+                            )
+                        }
+                    }
+                }
 
             // 4 Model Mode Buttons
             Text(
@@ -234,8 +307,11 @@ fun GeminiAiStudioScreen(
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Mode A: Analyze Image with gemini-4-argon
-                Button(
+                GlassActionButton(
+                    text = "Analyze Image & Layout (Vision)",
+                    icon = Icons.Default.ImageSearch,
+                    isPrimary = true,
+                    height = 48.dp,
                     onClick = {
                         scope.launch {
                             val bmp = aiState.uploadedBitmap
@@ -250,14 +326,13 @@ fun GeminiAiStudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_run_argon_vision_button")
-                ) {
-                    Icon(Icons.Default.ImageSearch, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Analyze Image & Layout (gemini-4-argon)")
-                }
+                )
 
-                // Mode B: High Thinking Mode with gemini-4-argon + ThinkingLevel.HIGH
-                FilledTonalButton(
+                GlassActionButton(
+                    text = "Deep Reasoning & Q&A",
+                    icon = Icons.Default.Psychology,
+                    isPrimary = false,
+                    height = 48.dp,
                     onClick = {
                         scope.launch {
                             val docText = activeDoc?.ocrText?.ifBlank { activeDoc.title } ?: customPrompt
@@ -274,14 +349,13 @@ fun GeminiAiStudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_run_high_thinking_button")
-                ) {
-                    Icon(Icons.Default.Psychology, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Deep Reasoning Mode (gemini-4-argon • HIGH Thinking)")
-                }
+                )
 
-                // Mode C: General Document Task with gemini-3.8-flash
-                FilledTonalButton(
+                GlassActionButton(
+                    text = "Executive Summary & Rewrite",
+                    icon = Icons.Default.Summarize,
+                    isPrimary = false,
+                    height = 48.dp,
                     onClick = {
                         val docText = activeDoc?.ocrText?.ifBlank { activeDoc.title } ?: customPrompt
                         viewModel.runGeneralDocumentTask(
@@ -293,14 +367,13 @@ fun GeminiAiStudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_run_general_flash_button")
-                ) {
-                    Icon(Icons.Default.Summarize, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Executive Summary & Rewrite (gemini-3.8-flash)")
-                }
+                )
 
-                // Mode D: Fast Low-Latency with gemini-3.1-flash-lite
-                FilledTonalButton(
+                GlassActionButton(
+                    text = "Instant OCR Cleanup & Tags",
+                    icon = Icons.Default.Bolt,
+                    isPrimary = false,
+                    height = 48.dp,
                     onClick = {
                         val docText = activeDoc?.ocrText?.ifBlank { activeDoc.title } ?: customPrompt
                         viewModel.runFastLowLatencyCleanup(
@@ -311,19 +384,13 @@ fun GeminiAiStudioScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_run_fast_lite_button")
-                ) {
-                    Icon(Icons.Default.Bolt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Instant OCR Cleanup & Tags (gemini-3.1-flash-lite)")
-                }
+                )
             }
 
             if (aiState.isAnalyzing) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    )
+                FrostedGlassCard(
+                    cornerRadius = 20.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
@@ -333,13 +400,14 @@ fun GeminiAiStudioScreen(
                         CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
                         Column {
                             Text(
-                                text = "Running Gemini Analysis...",
+                                text = "Running AI Analysis...",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = aiState.activeModelBadge,
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -347,13 +415,13 @@ fun GeminiAiStudioScreen(
             }
 
             if (aiState.errorMessage != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                FrostedGlassCard(
+                    cornerRadius = 18.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = aiState.errorMessage!!,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(14.dp)
                     )
@@ -361,8 +429,8 @@ fun GeminiAiStudioScreen(
             }
 
             if (aiState.outputText.isNotBlank()) {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
+                FrostedGlassCard(
+                    cornerRadius = 20.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -374,28 +442,19 @@ fun GeminiAiStudioScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = aiState.activeModelBadge.ifBlank { "Gemini Output" },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                GlassBadge(
+                                    text = aiState.activeModelBadge.ifBlank { "AI OUTPUT" }
+                                )
                             }
 
                             Row {
@@ -411,7 +470,7 @@ fun GeminiAiStudioScreen(
                                     onClick = {
                                         ShareExportHelper.sharePlainText(
                                             context = context,
-                                            title = "DocuScan Gemini Analysis",
+                                            title = "DocuScan AI Analysis",
                                             text = aiState.outputText
                                         )
                                     }
@@ -425,9 +484,48 @@ fun GeminiAiStudioScreen(
                             text = aiState.outputText,
                             style = MaterialTheme.typography.bodyMedium
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (activeDoc != null) {
+                                GlassActionButton(
+                                    text = "Save to Notes",
+                                    icon = Icons.Default.Summarize,
+                                    isPrimary = true,
+                                    height = 40.dp,
+                                    onClick = {
+                                        viewModel.saveAiOutputToDocumentNotes(activeDoc, aiState.outputText)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ai_save_to_notes_button")
+                                )
+                            }
+                            GlassActionButton(
+                                text = "Save as PDF",
+                                icon = Icons.Default.AutoAwesome,
+                                isPrimary = activeDoc == null,
+                                height = 40.dp,
+                                onClick = {
+                                    val baseTitle = activeDoc?.title ?: "AI_Result"
+                                    viewModel.createPdfFromTextNote(
+                                        title = "${baseTitle}_AI",
+                                        bodyText = aiState.outputText,
+                                        onCreated = { }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_save_as_pdf_button")
+                            )
+                        }
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(24.dp))
         }
+    }
     }
 }

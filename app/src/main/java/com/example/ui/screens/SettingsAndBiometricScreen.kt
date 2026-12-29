@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
@@ -32,12 +35,14 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -59,6 +64,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import kotlinx.coroutines.launch
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.AppThemeMode
@@ -72,9 +78,12 @@ import com.example.ui.theme.AshirCreditsDialog
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
 import com.example.ui.theme.GlassScreenBackground
+import com.example.ui.theme.GlassSlideToConfirm
 import com.example.ui.theme.GlassThemeTogglePill
 import com.example.ui.theme.LocalIsDarkGlass
 import com.example.ui.theme.ShadcnBrandLogo
+import com.example.ui.theme.liquidGlassFilterChipBorder
+import com.example.ui.theme.liquidGlassFilterChipColors
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.google.firebase.auth.FirebaseAuth
 
@@ -105,6 +114,31 @@ fun SettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showCreditsDialog by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var storageStats by remember { mutableStateOf(com.example.utils.StorageUsageStats()) }
+    var isCleaningCache by remember { mutableStateOf(false) }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportLibraryBackup(uri)
+        }
+    }
+    val restoreZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreLibraryBackup(uri) {
+                scope.launch {
+                    storageStats = com.example.utils.SmartDocumentHelper.computeStorageStats(context)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        storageStats = com.example.utils.SmartDocumentHelper.computeStorageStats(context)
+    }
 
     GlassScreenBackground {
         Box(
@@ -284,6 +318,7 @@ fun SettingsScreen(
                     }
 
                     // Default PDF Export Settings
+                    val settingsChipColors = liquidGlassFilterChipColors()
                     SettingsCard(
                         title = "PDF Defaults",
                         icon = Icons.Default.PictureAsPdf
@@ -291,9 +326,13 @@ fun SettingsScreen(
                         Text("Page Size", style = MaterialTheme.typography.labelMedium)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PdfPageSize.entries.forEach { size ->
+                                val selected = settings.defaultPageSize == size
                                 FilterChip(
-                                    selected = settings.defaultPageSize == size,
+                                    selected = selected,
                                     onClick = { viewModel.setDefaultPageSize(size) },
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    colors = settingsChipColors,
+                                    border = liquidGlassFilterChipBorder(selected),
                                     label = { Text(size.label) }
                                 )
                             }
@@ -302,13 +341,65 @@ fun SettingsScreen(
                         Text("Quality", style = MaterialTheme.typography.labelMedium)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PdfQuality.entries.forEach { quality ->
+                                val selected = settings.defaultPdfQuality == quality
                                 FilterChip(
-                                    selected = settings.defaultPdfQuality == quality,
+                                    selected = selected,
                                     onClick = { viewModel.setDefaultPdfQuality(quality) },
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    colors = settingsChipColors,
+                                    border = liquidGlassFilterChipBorder(selected),
                                     label = { Text(quality.label) }
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("Default Scan Filter", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.example.domain.model.ScanFilter.entries.forEach { filter ->
+                                val selected = settings.defaultScanFilter == filter
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setDefaultScanFilter(filter) },
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    colors = settingsChipColors,
+                                    border = liquidGlassFilterChipBorder(selected),
+                                    label = { Text(filter.label) },
+                                    modifier = Modifier.testTag("settings_filter_${filter.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("Filename Template", style = MaterialTheme.typography.labelMedium)
+                        val templates = listOf(
+                            "{title}_{date}" to "Title + Date",
+                            "DocScan_{date}_{time}" to "DocScan + Time",
+                            "{category}_{date}" to "Category + Date",
+                            "{title}" to "Title Only"
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            templates.forEach { (pattern, label) ->
+                                val selected = settings.filenameTemplate == pattern
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setFilenameTemplate(pattern) },
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    colors = settingsChipColors,
+                                    border = liquidGlassFilterChipBorder(selected),
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Preview: ${
+                                com.example.utils.SmartDocumentHelper.applyFilenameTemplate(
+                                    template = settings.filenameTemplate,
+                                    title = "Invoice",
+                                    category = "Receipts"
+                                )
+                            }.pdf",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -326,6 +417,52 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_searchable_pdf_switch")
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-copy OCR after scan",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Copies extracted text to clipboard on save",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.autoCopyOcrAfterScan,
+                                onCheckedChange = { viewModel.setAutoCopyOcrAfterScan(it) },
+                                modifier = Modifier.testTag("settings_auto_copy_ocr_switch")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Smooth Mode (Older Devices)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Lighter glass layers for faster scrolling & battery life",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.smoothPerformanceMode,
+                                onCheckedChange = { viewModel.setSmoothPerformanceMode(it) },
+                                modifier = Modifier.testTag("settings_smooth_mode_switch")
+                            )
+                        }
                     }
 
                     // Default OCR Script
@@ -338,9 +475,13 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             OcrScript.entries.forEach { script ->
+                                val selected = settings.defaultOcrScript == script
                                 FilterChip(
-                                    selected = settings.defaultOcrScript == script,
+                                    selected = selected,
                                     onClick = { viewModel.setDefaultOcrScript(script) },
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    colors = settingsChipColors,
+                                    border = liquidGlassFilterChipBorder(selected),
                                     label = { Text(script.label) },
                                     modifier = Modifier.testTag("settings_ocr_${script.name.lowercase()}")
                                 )
@@ -374,6 +515,109 @@ fun SettingsScreen(
                                 },
                                 modifier = Modifier.testTag("settings_biometric_lock_switch")
                             )
+                        }
+                    }
+
+                    // Storage Usage Meter & Temp Cache Cleanup Card
+                    SettingsCard(
+                        title = "Storage & Cache",
+                        icon = Icons.Default.Storage
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val totalBytes = storageStats.totalBytes.coerceAtLeast(1L)
+                            val cacheRatio = (storageStats.cacheBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Total App Storage",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = com.example.utils.ShareExportHelper.formatFileSize(storageStats.totalBytes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { (1f - cacheRatio).coerceIn(0.05f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(8.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "PDFs: ${com.example.utils.ShareExportHelper.formatFileSize(storageStats.pdfBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Pages: ${com.example.utils.ShareExportHelper.formatFileSize(storageStats.imagesBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Cache: ${com.example.utils.ShareExportHelper.formatFileSize(storageStats.cacheBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = "Saved Signatures: ${com.example.utils.ShareExportHelper.formatFileSize(storageStats.signaturesBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            GlassActionButton(
+                                text = if (isCleaningCache) "Cleaning..." else "Clean Temp Cache",
+                                icon = Icons.Default.CleaningServices,
+                                isPrimary = false,
+                                onClick = {
+                                    if (!isCleaningCache) {
+                                        isCleaningCache = true
+                                        scope.launch {
+                                            val freed = com.example.utils.SmartDocumentHelper.cleanTempCache(context)
+                                            storageStats = com.example.utils.SmartDocumentHelper.computeStorageStats(context)
+                                            isCleaningCache = false
+                                            viewModel.showStatus("Freed ${com.example.utils.ShareExportHelper.formatFileSize(freed)} of temp cache")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_clean_cache_button")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassActionButton(
+                                    text = "Export ZIP",
+                                    icon = Icons.Default.CloudSync,
+                                    isPrimary = true,
+                                    onClick = {
+                                        exportZipLauncher.launch("DocScan_Backup_${System.currentTimeMillis() / 1000}.zip")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_export_zip_button")
+                                )
+                                GlassActionButton(
+                                    text = "Restore ZIP",
+                                    icon = Icons.Default.Storage,
+                                    isPrimary = false,
+                                    onClick = {
+                                        restoreZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_restore_zip_button")
+                                )
+                            }
                         }
                     }
 
@@ -438,34 +682,29 @@ fun SettingsScreen(
                             }
 
                             Text(
-                                text = "Designed with a minimalist Zinc shadcn/ui system, crisp Clear B&W print engine, Direct PDF Editor, and smart OCR workflows.",
+                                text = "Crafted with optical Liquid Glass UI inspired by liquidglass.onemorethink.dev — spring physics, zero idle overhead, crisp Clear B&W print engine, Direct PDF Editor & smart OCR.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                GlassActionButton(
-                                    text = "Replay Startup Intro",
-                                    icon = Icons.Default.PlayArrow,
-                                    isPrimary = true,
-                                    onClick = onReplayStartupMotion,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_replay_startup_button")
-                                )
-                                GlassActionButton(
-                                    text = "Full Credits",
-                                    icon = Icons.Default.Code,
-                                    isPrimary = false,
-                                    onClick = { showCreditsDialog = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_full_credits_button")
-                                )
-                            }
+                            // "Drag" verb: Slide liquid glass thumb to launch Startup Motion Graphic
+                            GlassSlideToConfirm(
+                                label = "Slide to replay startup intro",
+                                completedLabel = "Launching intro...",
+                                onConfirmed = onReplayStartupMotion,
+                                height = 52.dp,
+                                testTag = "settings_slide_replay_startup"
+                            )
+
+                            GlassActionButton(
+                                text = "View Full Credits",
+                                icon = Icons.Default.Code,
+                                isPrimary = false,
+                                onClick = { showCreditsDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_full_credits_button")
+                            )
                         }
                     }
 
@@ -486,6 +725,8 @@ fun SettingsScreen(
         var pinInput by remember { mutableStateOf("1234") }
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
+            shape = com.example.ui.theme.LiquidGlassDialogShape,
+            containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
             title = { Text("Set Backup PIN") },
             text = {
                 OutlinedTextField(

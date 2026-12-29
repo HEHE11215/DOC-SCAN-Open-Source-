@@ -33,9 +33,11 @@ import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.Approval
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContactMail
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Draw
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -66,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,8 +95,11 @@ import com.example.ui.theme.DynamicRgbActionButton
 import com.example.ui.theme.DynamicRgbGlowCard
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
+import com.example.ui.theme.GlassBadge
+import com.example.ui.theme.GlassMergeActionButton
 import com.example.ui.theme.GlassScreenBackground
 import com.example.ui.theme.GlassThemeTogglePill
+import com.example.ui.theme.LiquidGlassIconPill
 import com.example.ui.theme.LocalIsDarkGlass
 import com.example.ui.theme.ShadcnBrandLogo
 import com.example.ui.viewmodel.DocuScanViewModel
@@ -119,7 +126,10 @@ private enum class ActivePdfToolDialog {
     PICK_DOC_FOR_PASSWORD,
     PICK_DOC_FOR_JPG,
     PICK_DOC_FOR_PNG,
-    PICK_DOC_FOR_TXT
+    PICK_DOC_FOR_TXT,
+    PICK_DOC_FOR_PRINT,
+    PICK_DOC_FOR_DUPLICATE,
+    HANDOUT_SHEET_STUDIO
 }
 
 @Composable
@@ -129,7 +139,8 @@ fun PdfToolsAndConvertScreen(
     onOpenDirectPdfEditor: (String, Int) -> Unit = { _, _ -> },
     onStartSpecializedScan: (ScannerCaptureMode) -> Unit,
     onNavigateToCrop: () -> Unit,
-    onNavigateToEnhance: () -> Unit
+    onNavigateToEnhance: () -> Unit,
+    onOpenAiStudio: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isDark = LocalIsDarkGlass.current
@@ -218,10 +229,10 @@ fun PdfToolsAndConvertScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Minimalist Monochrome Flagship Card: Direct PDF Editor
+                    // Flagship Liquid Glass Card: Direct PDF Editor ("Hold" + "Merge" + "Flow" verbs)
                     item {
                         DynamicRgbGlowCard(
-                            cornerRadius = 12.dp,
+                            cornerRadius = 20.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("tools_flagship_direct_pdf_editor_card")
@@ -230,46 +241,29 @@ fun PdfToolsAndConvertScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.EditNote,
-                                            contentDescription = "Direct PDF Editor",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.padding(9.dp)
-                                        )
-                                    }
+                                    LiquidGlassIconPill(
+                                        icon = Icons.Default.EditNote,
+                                        contentDescription = "Direct PDF Editor",
+                                        size = 42.dp,
+                                        tinted = true
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
                                             Text(
                                                 text = "Direct PDF Editor",
                                                 style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.Bold
                                             )
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant
-                                            ) {
-                                                Text(
-                                                    text = "STUDIO",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                            GlassBadge(text = "STUDIO")
                                         }
                                         Text(
                                             text = "Edit text, names, signatures & comments directly on the main PDF or share pages as high-res pictures.",
@@ -281,13 +275,14 @@ fun PdfToolsAndConvertScreen(
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    DynamicRgbActionButton(
+                                    GlassMergeActionButton(
                                         text = "Edit PDF Studio",
                                         icon = Icons.Default.EditNote,
-                                        badgeText = null,
-                                        height = 42.dp,
+                                        height = 44.dp,
+                                        testTag = "tool_direct_pdf_editor_button",
                                         onClick = {
                                             if (allDocs.size == 1) {
                                                 onOpenDirectPdfEditor(allDocs.first().id, 0)
@@ -295,19 +290,68 @@ fun PdfToolsAndConvertScreen(
                                                 activeDialog = ActivePdfToolDialog.PICK_DOC_FOR_DIRECT_EDIT
                                             }
                                         },
-                                        modifier = Modifier
-                                            .weight(1.15f)
-                                            .testTag("tool_direct_pdf_editor_button")
+                                        modifier = Modifier.weight(1.32f)
                                     )
                                     GlassActionButton(
                                         text = "Import PDF",
                                         icon = Icons.Default.FileUpload,
                                         isPrimary = false,
-                                        height = 42.dp,
+                                        height = 44.dp,
                                         onClick = { importPdfLauncher.launch(arrayOf("application/pdf")) },
-                                        modifier = Modifier.weight(0.95f)
+                                        modifier = Modifier.weight(0.88f)
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Featured AI Document Studio Shortcut Card
+                    item {
+                        FrostedGlassCard(
+                            cornerRadius = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenAiStudio)
+                                .testTag("tools_ai_studio_shortcut_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                LiquidGlassIconPill(
+                                    icon = Icons.Default.AutoAwesome,
+                                    contentDescription = "AI Document Studio",
+                                    size = 42.dp,
+                                    tinted = true
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Text(
+                                            text = "AI Document Studio",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        GlassBadge(text = "GEMINI")
+                                    }
+                                    Text(
+                                        text = "Summarize PDFs, clean up OCR text, and ask vision Q&A on any scan.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                GlassActionButton(
+                                    text = "Open",
+                                    isPrimary = false,
+                                    height = 38.dp,
+                                    onClick = onOpenAiStudio,
+                                    modifier = Modifier.testTag("tools_open_ai_studio_button")
+                                )
                             }
                         }
                     }
@@ -477,6 +521,35 @@ fun PdfToolsAndConvertScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = { importPdfLauncher.launch(arrayOf("application/pdf")) }
                                 )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ToolActionCard(
+                                    title = "Print PDF",
+                                    subtitle = "Wireless print",
+                                    icon = Icons.Default.Print,
+                                    testTag = "tool_print_pdf",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { activeDialog = ActivePdfToolDialog.PICK_DOC_FOR_PRINT }
+                                )
+                                ToolActionCard(
+                                    title = "Duplicate PDF",
+                                    subtitle = "Quick copy",
+                                    icon = Icons.Default.ContentCopy,
+                                    testTag = "tool_duplicate_pdf",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { activeDialog = ActivePdfToolDialog.PICK_DOC_FOR_DUPLICATE }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ToolActionCard(
+                                    title = "A4 Handouts",
+                                    subtitle = "2-up / 4-up sheet",
+                                    icon = Icons.Default.TableChart,
+                                    testTag = "tool_handout_sheets",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { activeDialog = ActivePdfToolDialog.HANDOUT_SHEET_STUDIO }
+                                )
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -835,6 +908,45 @@ fun PdfToolsAndConvertScreen(
                 }
             )
         }
+
+        ActivePdfToolDialog.PICK_DOC_FOR_PRINT -> {
+            PickSingleDocumentDialog(
+                title = "Print PDF",
+                documents = allDocs,
+                onDismiss = { activeDialog = ActivePdfToolDialog.NONE },
+                onSelected = { doc ->
+                    activeDialog = ActivePdfToolDialog.NONE
+                    if (!ShareExportHelper.printPdfFile(context, java.io.File(doc.pdfFilePath), doc.title)) {
+                        viewModel.showStatus("Unable to launch Print dialog for this PDF")
+                    }
+                }
+            )
+        }
+
+        ActivePdfToolDialog.PICK_DOC_FOR_DUPLICATE -> {
+            PickSingleDocumentDialog(
+                title = "Duplicate PDF",
+                documents = allDocs,
+                onDismiss = { activeDialog = ActivePdfToolDialog.NONE },
+                onSelected = { doc ->
+                    activeDialog = ActivePdfToolDialog.NONE
+                    viewModel.duplicateDocument(doc.id)
+                }
+            )
+        }
+
+        ActivePdfToolDialog.HANDOUT_SHEET_STUDIO -> {
+            HandoutSheetDialog(
+                documents = allDocs,
+                onDismiss = { activeDialog = ActivePdfToolDialog.NONE },
+                onCreateHandout = { doc, pagesPerSheet ->
+                    activeDialog = ActivePdfToolDialog.NONE
+                    viewModel.createHandoutSheetDocument(doc, pagesPerSheet) { newDocId ->
+                        onOpenDocument(newDocId)
+                    }
+                }
+            )
+        }
     }
 
     val currentTarget = targetDoc
@@ -932,10 +1044,10 @@ private fun ToolActionCard(
     onClick: () -> Unit
 ) {
     FrostedGlassCard(
-        cornerRadius = 10.dp,
+        cornerRadius = 16.dp,
         onClick = onClick,
         modifier = modifier
-            .height(64.dp)
+            .height(68.dp)
             .testTag(testTag)
     ) {
         Row(
@@ -945,18 +1057,11 @@ private fun ToolActionCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(8.dp)
-                )
-            }
+            LiquidGlassIconPill(
+                icon = icon,
+                contentDescription = title,
+                size = 38.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -1066,6 +1171,8 @@ private fun IdCardPassportA4StudioDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "ID Card & Passport 2-Side A4 Combiner",
@@ -1207,6 +1314,8 @@ private fun QrBarcodeGeneratorAndScannerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "QR & Barcode Studio",
@@ -1339,6 +1448,8 @@ private fun BatchWatermarkAndNumberingDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "Batch Watermark & Page Numbering",
@@ -1505,6 +1616,8 @@ private fun SmartReceiptAndTableCsvDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "Smart Receipt & Table to CSV",
@@ -1627,6 +1740,8 @@ private fun MergePdfsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text("Merge PDFs") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1695,6 +1810,8 @@ private fun SplitPdfDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text("Split PDF") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1781,6 +1898,8 @@ private fun PickSingleDocumentDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text(title) },
         text = {
             if (documents.isEmpty()) {
@@ -1827,6 +1946,8 @@ private fun TextToPdfDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "Text / Notes to PDF Generator",
@@ -1873,3 +1994,104 @@ private fun TextToPdfDialog(
         }
     )
 }
+
+@Composable
+private fun HandoutSheetDialog(
+    documents: List<ScannedDocumentEntity>,
+    onDismiss: () -> Unit,
+    onCreateHandout: (ScannedDocumentEntity, Int) -> Unit
+) {
+    var pagesPerSheet by remember { mutableIntStateOf(2) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
+        title = {
+            Text(
+                text = "A4 Handout Sheet Combiner",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Arrange multiple pages onto clean A4 print sheets with thin framing borders.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = pagesPerSheet == 2,
+                        onClick = { pagesPerSheet = 2 },
+                        label = { Text("2-up A4") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("handout_2up_chip")
+                    )
+                    FilterChip(
+                        selected = pagesPerSheet == 4,
+                        onClick = { pagesPerSheet = 4 },
+                        label = { Text("4-up A4 Grid") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("handout_4up_chip")
+                    )
+                }
+                if (documents.isEmpty()) {
+                    Text(
+                        text = "No PDFs in library yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "Select a document to combine:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyColumn(
+                        modifier = Modifier.height(220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(documents, key = { it.id }) { doc ->
+                            Card(
+                                onClick = { onCreateHandout(doc, pagesPerSheet) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("handout_doc_${doc.id}"),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = doc.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${doc.pageCount}p • ${ShareExportHelper.formatFileSize(doc.fileSizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+

@@ -45,6 +45,7 @@ class DocumentRepository(
     private val cloudSyncRepository: CloudSyncRepository
 ) {
     val allDocuments: Flow<List<ScannedDocumentEntity>> = documentDao.observeAllDocuments()
+    val trashedDocuments: Flow<List<ScannedDocumentEntity>> = documentDao.observeTrashedDocuments()
     val allFolders: Flow<List<FolderEntity>> = documentDao.observeAllFolders()
 
     fun observeDocumentById(docId: String): Flow<ScannedDocumentEntity?> = documentDao.observeDocumentById(docId)
@@ -463,6 +464,71 @@ class DocumentRepository(
         rebuildDocumentPdf(docId)
     }
 
+    suspend fun moveToTrash(docId: String) = withContext(Dispatchers.IO) {
+        documentDao.moveDocumentToTrash(docId, System.currentTimeMillis())
+    }
+
+    suspend fun moveMultipleToTrash(docIds: List<String>) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        docIds.forEach { documentDao.moveDocumentToTrash(it, now) }
+    }
+
+    suspend fun restoreFromTrash(docId: String) = withContext(Dispatchers.IO) {
+        documentDao.restoreDocumentFromTrash(docId, System.currentTimeMillis())
+    }
+
+    suspend fun emptyTrash(): Int = withContext(Dispatchers.IO) {
+        val trashed = documentDao.getTrashedDocuments()
+        trashed.forEach { deleteDocument(it.id) }
+        trashed.size
+    }
+
+    suspend fun purgeExpiredTrash(retentionDays: Int = 30): Int = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - retentionDays.toLong() * 24L * 60L * 60L * 1000L
+        val expired = documentDao.getTrashedDocuments().filter { it.trashedAt in 1..cutoff }
+        expired.forEach { deleteDocument(it.id) }
+        expired.size
+    }
+
+    suspend fun upsertRestoredFolder(folder: FolderEntity) = withContext(Dispatchers.IO) {
+        documentDao.upsertFolder(folder)
+    }
+
+    suspend fun upsertRestoredDocument(doc: ScannedDocumentEntity, thumbFile: File?) = withContext(Dispatchers.IO) {
+        val pageEntities = if (thumbFile != null && thumbFile.exists()) {
+            val pages = PdfEngine.renderPdfPages(File(doc.pdfFilePath), scaleFactor = 1.6f)
+            if (pages.isNotEmpty()) {
+                val pagesDir = File(context.filesDir, "pages").apply { if (!exists()) mkdirs() }
+                pages.mapIndexed { idx, bmp ->
+                    val imgFile = File(pagesDir, "${doc.id}_restored_p$idx.jpg")
+                    java.io.FileOutputStream(imgFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    ScannedPageEntity(
+                        id = "${doc.id}_p$idx",
+                        documentId = doc.id,
+                        pageIndex = idx,
+                        originalImagePath = imgFile.absolutePath,
+                        processedImagePath = imgFile.absolutePath,
+                        ocrText = if (idx == 0) doc.ocrText else ""
+                    )
+                }
+            } else {
+                listOf(
+                    ScannedPageEntity(
+                        id = "${doc.id}_p0",
+                        documentId = doc.id,
+                        pageIndex = 0,
+                        originalImagePath = thumbFile.absolutePath,
+                        processedImagePath = thumbFile.absolutePath,
+                        ocrText = doc.ocrText
+                    )
+                )
+            }
+        } else {
+            emptyList()
+        }
+        documentDao.saveDocumentWithPages(doc.copy(pageCount = pageEntities.size.coerceAtLeast(doc.pageCount)), pageEntities)
+    }
+
     suspend fun deleteDocument(docId: String) = withContext(Dispatchers.IO) {
         val doc = documentDao.getDocumentById(docId)
         val pages = documentDao.getPagesForDocument(docId)
@@ -479,12 +545,92 @@ class DocumentRepository(
         docIds.forEach { deleteDocument(it) }
     }
 
+    /**
+     * Creates an independent copy of an existing document, including its PDF and page image files.
+     */
+    suspend fun duplicateDocument(docId: String): ScannedDocumentEntity? = withContext(Dispatchers.IO) {
+        val source = documentDao.getDocumentById(docId) ?: return@withContext null
+        val sourcePages = documentDao.getPagesForDocument(docId).sortedBy { it.pageIndex }
+        val newDocId = "doc_${UUID.randomUUID().toString().take(12)}"
+        val now = System.currentTimeMillis()
+
+        val copiedPdfPath = if (source.pdfFilePath.isNotBlank() && File(source.pdfFilePath).exists()) {
+            val srcPdf = File(source.pdfFilePath)
+            val dstPdf = File(srcPdf.parentFile ?: context.filesDir, "${newDocId}.pdf")
+            runCatching { srcPdf.copyTo(dstPdf, overwrite = true).absolutePath }.getOrDefault(source.pdfFilePath)
+        } else {
+            source.pdfFilePath
+        }
+
+        val newPages = sourcePages.mapIndexed { idx, p ->
+            val newPageId = "${newDocId}_p${idx}_${UUID.randomUUID().toString().take(4)}"
+            val origPath = if (p.originalImagePath.isNotBlank() && File(p.originalImagePath).exists()) {
+                val srcFile = File(p.originalImagePath)
+                val dstFile = File(srcFile.parentFile ?: context.filesDir, "${newPageId}_orig.jpg")
+                runCatching { srcFile.copyTo(dstFile, overwrite = true).absolutePath }.getOrDefault(p.originalImagePath)
+            } else {
+                p.originalImagePath
+            }
+            val procPath = if (p.processedImagePath.isNotBlank() && File(p.processedImagePath).exists()) {
+                val srcFile = File(p.processedImagePath)
+                val dstFile = File(srcFile.parentFile ?: context.filesDir, "${newPageId}_proc.jpg")
+                runCatching { srcFile.copyTo(dstFile, overwrite = true).absolutePath }.getOrDefault(p.processedImagePath)
+            } else {
+                p.processedImagePath
+            }
+            p.copy(
+                id = newPageId,
+                documentId = newDocId,
+                pageIndex = idx,
+                originalImagePath = origPath,
+                processedImagePath = procPath,
+                createdAt = now
+            )
+        }
+
+        val newDoc = source.copy(
+            id = newDocId,
+            title = "${source.title} (Copy)",
+            pdfFilePath = copiedPdfPath,
+            thumbnailPath = newPages.firstOrNull()?.processedImagePath ?: source.thumbnailPath,
+            isFavorite = false,
+            isCloudSynced = false,
+            isTrashed = false,
+            trashedAt = 0L,
+            createdAt = now,
+            updatedAt = now
+        )
+        documentDao.saveDocumentWithPages(newDoc, newPages)
+        newDoc
+    }
+
     suspend fun createFolder(name: String, colorHex: String = "#2563EB"): FolderEntity = withContext(Dispatchers.IO) {
         val id = "folder_${UUID.randomUUID().toString().take(8)}"
         val folder = FolderEntity(id = id, name = name.trim(), colorHex = colorHex)
         documentDao.upsertFolder(folder)
         cloudSyncRepository.upsertFolder(id, folder.name, folder.colorHex)
         folder
+    }
+
+    suspend fun renameFolder(folder: FolderEntity, newName: String) = withContext(Dispatchers.IO) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return@withContext
+        val now = System.currentTimeMillis()
+        documentDao.renameFolder(folder.id, clean, now)
+        cloudSyncRepository.upsertFolder(folder.id, clean, folder.colorHex)
+    }
+
+    suspend fun setFolderLocked(folder: FolderEntity, isLocked: Boolean) = withContext(Dispatchers.IO) {
+        documentDao.setFolderLocked(folder.id, isLocked, System.currentTimeMillis())
+    }
+
+    suspend fun setDocumentPinned(docId: String, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        documentDao.setDocumentPinned(docId, isPinned, System.currentTimeMillis())
+    }
+
+    suspend fun setDocumentsFavorite(docIds: List<String>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        if (docIds.isEmpty()) return@withContext
+        documentDao.setDocumentsFavorite(docIds, isFavorite, System.currentTimeMillis())
     }
 
     suspend fun deleteFolder(folderId: String) = withContext(Dispatchers.IO) {

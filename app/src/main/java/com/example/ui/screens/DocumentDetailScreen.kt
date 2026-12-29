@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Image
@@ -59,9 +61,14 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.TextFields
@@ -84,6 +91,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -131,12 +139,22 @@ import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
 import com.example.ui.theme.GlassScreenBackground
+import com.example.ui.theme.GlassTabItem
+import com.example.ui.theme.GlassTabs
 import com.example.ui.theme.LuminousCyan
+import com.example.ui.theme.liquidGlassAssistChipColors
+import com.example.ui.theme.liquidGlassFilterChipBorder
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.example.utils.ImageProcessor
+import com.example.utils.LocalHaptics
 import com.example.utils.OcrAndBarcodeEngine
 import com.example.utils.PdfEngine
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.example.utils.SavedSignatureItem
 import com.example.utils.ShareExportHelper
+import com.example.utils.SignatureVaultManager
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -148,7 +166,8 @@ fun DocumentDetailScreen(
     documentId: String,
     viewModel: DocuScanViewModel,
     onBack: () -> Unit,
-    onOpenDirectPdfEditor: (Int) -> Unit = {}
+    onOpenDirectPdfEditor: (Int) -> Unit = {},
+    onOpenAiStudio: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -171,6 +190,7 @@ fun DocumentDetailScreen(
     var showStampDialog by remember { mutableStateOf(false) }
     var showPasswordManageDialog by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
+    var showReminderDialog by remember { mutableStateOf(false) }
 
     var editableOcrText by remember(doc?.ocrText) { mutableStateOf(doc?.ocrText ?: "") }
 
@@ -273,9 +293,7 @@ fun DocumentDetailScreen(
                 ) {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("detail_back_button")
+                        modifier = Modifier.testTag("detail_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
@@ -313,14 +331,12 @@ fun DocumentDetailScreen(
                                 onClick = {
                                     viewModel.shareDocumentPageAsPicture(currentDoc, 0)
                                 },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("share_picture_button")
+                                modifier = Modifier.testTag("share_picture_button")
                             ) {
                                 Icon(
                                     Icons.Default.Image,
                                     contentDescription = "Share Picture (Status)",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             IconButton(
@@ -331,28 +347,24 @@ fun DocumentDetailScreen(
                                         title = currentDoc.title
                                     )
                                 },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("share_pdf_button")
+                                modifier = Modifier.testTag("share_pdf_button")
                             ) {
                                 Icon(
                                     Icons.Default.Share,
                                     contentDescription = "Share PDF",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             IconButton(
                                 onClick = {
                                     savePdfLauncher.launch("${currentDoc.title.replace(" ", "_")}.pdf")
                                 },
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("export_pdf_saf_button")
+                                modifier = Modifier.testTag("export_pdf_saf_button")
                             ) {
                                 Icon(
                                     Icons.Default.Download,
                                     contentDescription = "Save PDF to Device",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -412,7 +424,11 @@ fun DocumentDetailScreen(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
-                            Button(
+                            GlassActionButton(
+                                text = "Unlock PDF",
+                                icon = Icons.Default.LockOpen,
+                                isPrimary = true,
+                                height = 46.dp,
                                 onClick = {
                                     val ok = viewModel.verifyDocumentPassword(currentDoc, passwordInput)
                                     if (!ok) {
@@ -422,35 +438,28 @@ fun DocumentDetailScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("unlock_pdf_submit_button")
-                            ) {
-                                Icon(Icons.Default.LockOpen, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Unlock PDF")
-                            }
+                            )
                         }
                     }
                 }
             } else {
-                PrimaryTabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = Color.Transparent,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = { Text("PDF & Pages (${pages.size})") },
-                        icon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null) },
-                        modifier = Modifier.testTag("detail_tab_pdf")
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = { Text("OCR Text") },
-                        icon = { Icon(Icons.Default.TextFields, contentDescription = null) },
-                        modifier = Modifier.testTag("detail_tab_ocr")
-                    )
-                }
+                GlassTabs(
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    items = listOf(
+                        GlassTabItem(
+                            label = "PDF & Pages (${pages.size})",
+                            icon = Icons.Default.PictureAsPdf,
+                            testTag = "detail_tab_pdf"
+                        ),
+                        GlassTabItem(
+                            label = "OCR Text",
+                            icon = Icons.Default.TextFields,
+                            testTag = "detail_tab_ocr"
+                        )
+                    ),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
 
                 when (selectedTab) {
                     0 -> PdfPagesViewerTab(
@@ -459,12 +468,14 @@ fun DocumentDetailScreen(
                         viewModel = viewModel,
                         isSpeaking = isSpeaking,
                         onOpenDirectPdfEditor = onOpenDirectPdfEditor,
+                        onOpenAiStudio = onOpenAiStudio,
                         onToggleReadAloud = { toggleReadAloud() },
                         onOpenStampDialog = { showStampDialog = true },
                         onOpenWatermarkDialog = { showWatermarkDialog = true },
                         onOpenSignatureDialog = { showSignatureDialog = true },
                         onOpenPasswordDialog = { showPasswordManageDialog = true },
-                        onOpenCompressDialog = { showCompressDialog = true }
+                        onOpenCompressDialog = { showCompressDialog = true },
+                        onOpenReminderDialog = { showReminderDialog = true }
                     )
 
                     1 -> OcrTextDetailTab(
@@ -526,6 +537,16 @@ fun DocumentDetailScreen(
                         },
                         onSaveTxtSaf = {
                             saveTxtLauncher.launch("${currentDoc.title.replace(" ", "_")}.txt")
+                        },
+                        onShareMarkdown = {
+                            val md = ShareExportHelper.buildDocumentMarkdown(
+                                title = currentDoc.title,
+                                category = currentDoc.category,
+                                aiSummary = currentDoc.aiSummary,
+                                ocrText = editableOcrText,
+                                reminderNote = currentDoc.reminderNote
+                            )
+                            ShareExportHelper.shareMarkdownFile(context, currentDoc.title, md)
                         },
                         onCopyEntity = { kind, entityText ->
                             clipboard.setText(AnnotatedString(entityText))
@@ -617,6 +638,18 @@ fun DocumentDetailScreen(
             }
         )
     }
+
+    if (showReminderDialog) {
+        ReminderExpiryDialog(
+            initialExpiryMillis = currentDoc.expiryDateMillis,
+            initialNote = currentDoc.reminderNote,
+            onDismiss = { showReminderDialog = false },
+            onSave = { millis, note ->
+                showReminderDialog = false
+                viewModel.updateDocumentReminder(currentDoc, millis, note)
+            }
+        )
+    }
 }
 
 @Composable
@@ -626,18 +659,23 @@ private fun PdfPagesViewerTab(
     viewModel: DocuScanViewModel,
     isSpeaking: Boolean,
     onOpenDirectPdfEditor: (Int) -> Unit,
+    onOpenAiStudio: () -> Unit,
     onToggleReadAloud: () -> Unit,
     onOpenStampDialog: () -> Unit,
     onOpenWatermarkDialog: () -> Unit,
     onOpenSignatureDialog: () -> Unit,
     onOpenPasswordDialog: () -> Unit,
-    onOpenCompressDialog: () -> Unit
+    onOpenCompressDialog: () -> Unit,
+    onOpenReminderDialog: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var draggingPageIndex by remember { mutableStateOf<Int?>(null) }
+    var dragAccumX by remember { mutableFloatStateOf(0f) }
 
     var renderedBitmaps by remember(doc.pdfFilePath, doc.updatedAt, pages.size) {
         mutableStateOf<List<Bitmap>>(emptyList())
@@ -667,6 +705,8 @@ private fun PdfPagesViewerTab(
             AssistChip(
                 onClick = { onOpenDirectPdfEditor(0) },
                 label = { Text("Direct PDF Editor (FREE)", fontWeight = FontWeight.Bold) },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(true),
                 leadingIcon = {
                     Icon(
                         Icons.Default.EditNote,
@@ -676,6 +716,56 @@ private fun PdfPagesViewerTab(
                     )
                 },
                 modifier = Modifier.testTag("doc_direct_pdf_editor_chip")
+            )
+            AssistChip(
+                onClick = onOpenAiStudio,
+                label = { Text("AI Studio", fontWeight = FontWeight.SemiBold) },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(false),
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_ai_studio_chip")
+            )
+            AssistChip(
+                onClick = {
+                    val pdfFile = File(doc.pdfFilePath)
+                    if (!ShareExportHelper.printPdfFile(context, pdfFile, doc.title)) {
+                        viewModel.showStatus("Unable to launch Print dialog for this PDF")
+                    }
+                },
+                label = { Text("Print PDF") },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(false),
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Print,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_print_pdf_chip")
+            )
+            AssistChip(
+                onClick = { viewModel.duplicateDocument(doc.id) },
+                label = { Text("Duplicate") },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(false),
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_duplicate_chip")
             )
             AssistChip(
                 onClick = { viewModel.shareDocumentPageAsPicture(doc, 0) },
@@ -744,10 +834,192 @@ private fun PdfPagesViewerTab(
             )
             AssistChip(
                 onClick = { viewModel.exportDocumentAsImages(doc, asPng = false) },
-                label = { Text("Export JPGs") },
+                label = { Text("Export JPG") },
                 leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.testTag("doc_export_jpg_button")
             )
+            AssistChip(
+                onClick = { viewModel.exportDocumentAsImages(doc, asPng = true) },
+                label = { Text("Export PNG") },
+                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.testTag("doc_export_png_button")
+            )
+            AssistChip(
+                onClick = { viewModel.togglePin(doc) },
+                label = { Text(if (doc.isPinned) "Pinned" else "Pin") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.BookmarkAdd,
+                        contentDescription = null,
+                        tint = if (doc.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_pin_button")
+            )
+            AssistChip(
+                onClick = onOpenReminderDialog,
+                label = {
+                    Text(
+                        if (doc.expiryDateMillis > 0L || doc.reminderNote.isNotBlank()) "Reminder (On)" else "Reminder"
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (doc.expiryDateMillis > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_reminder_button")
+            )
+        }
+
+        // Compact Drag-to-Reorder Page Strip when document has 2+ pages
+        if (pages.size > 1 && renderedBitmaps.isNotEmpty()) {
+            FrostedGlassCard(
+                cornerRadius = 16.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DragIndicator,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Drag any page card sideways to reorder • Tap rotate below to turn 90°",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pages.forEachIndexed { idx, pageEntity ->
+                            val thumb = renderedBitmaps.getOrNull(idx)
+                            val isDragging = draggingPageIndex == idx
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp, 74.dp)
+                                    .offset {
+                                        if (isDragging) {
+                                            androidx.compose.ui.unit.IntOffset(dragAccumX.toInt(), -6)
+                                        } else {
+                                            androidx.compose.ui.unit.IntOffset.Zero
+                                        }
+                                    }
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        width = if (isDragging) 2.5.dp else 1.dp,
+                                        color = if (isDragging) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .background(Color.White)
+                                    .pointerInput(pages.size, idx) {
+                                        val swapThresholdPx = 56.dp.toPx()
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                haptics.heavy()
+                                                draggingPageIndex = idx
+                                                dragAccumX = 0f
+                                            },
+                                            onDragEnd = {
+                                                val deltaSteps = (dragAccumX / swapThresholdPx).toInt()
+                                                if (deltaSteps != 0) {
+                                                    val targetIdx = (idx + deltaSteps).coerceIn(0, pages.lastIndex)
+                                                    if (targetIdx != idx) {
+                                                        scope.launch {
+                                                            val reordered = pages.toMutableList()
+                                                            val item = reordered.removeAt(idx)
+                                                            reordered.add(targetIdx, item)
+                                                            viewModel.documentRepository.reorderOrModifyPages(doc.id, reordered)
+                                                            haptics.tick()
+                                                            viewModel.showStatus("Moved Page ${idx + 1} to position ${targetIdx + 1}")
+                                                        }
+                                                    }
+                                                }
+                                                draggingPageIndex = null
+                                                dragAccumX = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggingPageIndex = null
+                                                dragAccumX = 0f
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragAccumX += dragAmount.x
+                                            }
+                                        )
+                                    }
+                                    .testTag("reorder_page_thumb_$idx")
+                            ) {
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb.asImageBitmap(),
+                                        contentDescription = "Drag Page ${idx + 1} to reorder",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(bottomEnd = 6.dp),
+                                    color = Color(0xCC0F172A),
+                                    modifier = Modifier.align(Alignment.TopStart)
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                // Quick one-tap rotate directly on the thumbnail corner
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .minimumInteractiveComponentSize()
+                                        .size(28.dp)
+                                        .background(Color(0xB80F172A), CircleShape)
+                                        .clickable {
+                                            scope.launch {
+                                                haptics.tick()
+                                                viewModel.documentRepository.rotateSinglePage(doc.id, pageEntity.id)
+                                                viewModel.showStatus("Rotated Page ${idx + 1} 90°")
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.RotateRight,
+                                        contentDescription = "Rotate Page ${idx + 1}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         LazyColumn(
@@ -835,14 +1107,13 @@ private fun PdfPagesViewerTab(
                                                 bitmap = bitmap,
                                                 fileNameWithoutExt = "${doc.title}_Page_${index + 1}"
                                             )
-                                        },
-                                        modifier = Modifier.size(34.dp)
+                                        }
                                     ) {
                                         Icon(
                                             Icons.Default.Image,
                                             contentDescription = "Share Page as Picture",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                     IconButton(
@@ -956,9 +1227,36 @@ private fun OcrTextDetailTab(
     onCopyText: () -> Unit,
     onCopyEntity: (String, String) -> Unit,
     onShareTxt: () -> Unit,
-    onSaveTxtSaf: () -> Unit
+    onSaveTxtSaf: () -> Unit,
+    onShareMarkdown: () -> Unit
 ) {
-    // Smart Document Insights & Entity Extraction
+    var searchQuery by remember { mutableStateOf("") }
+    var activeMatchIndex by remember { mutableIntStateOf(0) }
+
+    val matchRanges = remember(editableText, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.length < 2 || editableText.isBlank()) {
+            emptyList()
+        } else {
+            val found = mutableListOf<IntRange>()
+            var startIdx = 0
+            val lowerText = editableText.lowercase()
+            val lowerQ = q.lowercase()
+            while (startIdx < lowerText.length) {
+                val hit = lowerText.indexOf(lowerQ, startIdx)
+                if (hit == -1) break
+                found.add(hit until (hit + lowerQ.length))
+                startIdx = hit + lowerQ.length
+                if (found.size >= 100) break
+            }
+            found
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        activeMatchIndex = 0
+    }
+
     val wordCount = remember(editableText) {
         if (editableText.isBlank()) 0 else editableText.trim().split(Regex("\\s+")).size
     }
@@ -1040,21 +1338,30 @@ private fun OcrTextDetailTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     GlassActionButton(
-                        text = "Share TXT",
+                        text = "TXT",
                         icon = Icons.Default.Share,
                         height = 38.dp,
                         onClick = onShareTxt,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.9f)
                             .testTag("ocr_share_txt_button")
                     )
                     GlassActionButton(
-                        text = "Export",
+                        text = "Markdown",
+                        icon = Icons.Default.Description,
+                        height = 38.dp,
+                        onClick = onShareMarkdown,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .testTag("ocr_share_md_button")
+                    )
+                    GlassActionButton(
+                        text = "Save",
                         icon = Icons.Default.Download,
                         height = 38.dp,
                         onClick = onSaveTxtSaf,
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.9f)
                             .testTag("ocr_export_txt_button")
                     )
                     // Voice Speed Selector Pill
@@ -1125,6 +1432,97 @@ private fun OcrTextDetailTab(
             }
         }
 
+        // In-Document OCR Search Bar with Match Count & Highlighted Snippet Preview
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search inside this document...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search OCR") },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (matchRanges.isNotEmpty()) {
+                            Text(
+                                text = "${activeMatchIndex + 1}/${matchRanges.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            IconButton(
+                                onClick = {
+                                    activeMatchIndex = if (activeMatchIndex <= 0) matchRanges.lastIndex else activeMatchIndex - 1
+                                }
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Previous Match", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    activeMatchIndex = (activeMatchIndex + 1) % matchRanges.size
+                                }
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next Match", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ocr_in_doc_search_input")
+        )
+
+        if (searchQuery.trim().length >= 2) {
+            if (matchRanges.isEmpty()) {
+                Text(
+                    text = "No matches found for \"$searchQuery\".",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            } else {
+                val range = matchRanges[activeMatchIndex.coerceIn(0, matchRanges.lastIndex)]
+                val snippetStart = (range.first - 40).coerceAtLeast(0)
+                val snippetEnd = (range.last + 55).coerceAtMost(editableText.length)
+                val snippet = editableText.substring(snippetStart, snippetEnd).replace('\n', ' ')
+                val relStart = (range.first - snippetStart).coerceIn(0, snippet.length)
+                val relEnd = (range.last + 1 - snippetStart).coerceIn(relStart, snippet.length)
+                val annotated = buildAnnotatedString {
+                    if (snippetStart > 0) append("…")
+                    append(snippet.substring(0, relStart))
+                    withStyle(
+                        SpanStyle(
+                            background = Color(0xFFFDE047),
+                            color = Color(0xFF0F172A),
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(snippet.substring(relStart, relEnd))
+                    }
+                    append(snippet.substring(relEnd))
+                    if (snippetEnd < editableText.length) append("…")
+                }
+                FrostedGlassCard(cornerRadius = 12.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Match ${activeMatchIndex + 1} of ${matchRanges.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(text = annotated, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = editableText,
             onValueChange = onTextChange,
@@ -1186,6 +1584,8 @@ fun WatermarkAndNumberingDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text("Watermark & Page Numbers") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1265,6 +1665,19 @@ fun SignaturePadDialog(
     var currentNormStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var importedSignatureBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var selectedInkColor by remember { mutableIntStateOf(AndroidColor.rgb(15, 36, 96)) }
+    var savedSignatures by remember { mutableStateOf<List<SavedSignatureItem>>(emptyList()) }
+    var savedThumbnails by remember { mutableStateOf<Map<String, Bitmap>>(emptyMap()) }
+    var saveToVault by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val items = SignatureVaultManager.listSignatures(context)
+        savedSignatures = items
+        val thumbs = mutableMapOf<String, Bitmap>()
+        items.forEach { item ->
+            SignatureVaultManager.loadBitmap(item.file)?.let { thumbs[item.id] = it }
+        }
+        savedThumbnails = thumbs
+    }
 
     // Interactive Imposition Coordinates on the Document Page (0f..1f)
     var sigNormX by remember { mutableFloatStateOf(0.62f) }
@@ -1291,6 +1704,8 @@ fun SignaturePadDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "Sign & Impose on Page",
@@ -1305,6 +1720,69 @@ fun SignaturePadDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (savedSignatures.isNotEmpty()) {
+                    Text(
+                        text = "Saved Signatures (tap to reuse):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        savedSignatures.forEach { item ->
+                            val thumb = savedThumbnails[item.id]
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        if (thumb != null) {
+                                            importedSignatureBitmap = thumb
+                                            normStrokes.clear()
+                                            currentNormStroke = emptyList()
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb.asImageBitmap(),
+                                            contentDescription = item.label,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(64.dp, 30.dp)
+                                        )
+                                    } else {
+                                        Text(item.label, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            scope.launch {
+                                                SignatureVaultManager.deleteSignature(item.file)
+                                                savedSignatures = savedSignatures.filterNot { it.id == item.id }
+                                            }
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete saved signature",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text(
                     text = "1. Draw your signature or import an image:",
                     style = MaterialTheme.typography.labelMedium,
@@ -1437,6 +1915,16 @@ fun SignaturePadDialog(
                         }
                     }
                 }
+
+                FilterChip(
+                    selected = saveToVault,
+                    onClick = { saveToVault = !saveToVault },
+                    leadingIcon = {
+                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Save signature locally for reuse") },
+                    modifier = Modifier.testTag("signature_save_to_vault_chip")
+                )
 
                 // Step 2: Interactive Page Imposition Preview
                 Text(
@@ -1668,6 +2156,11 @@ fun SignaturePadDialog(
                         }
                         bmp
                     }
+                    if (saveToVault) {
+                        scope.launch {
+                            SignatureVaultManager.saveSignature(context, finalBmp, "Signature")
+                        }
+                    }
                     if (onSignatureImposed != null) {
                         onSignatureImposed(finalBmp, targetPageIndex, sigNormX, sigNormY, sigScale)
                     } else {
@@ -1696,6 +2189,8 @@ fun PasswordManageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text(if (isCurrentlyProtected) "Manage or Remove Password" else "Add PDF Password") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1738,6 +2233,8 @@ fun CompressPdfDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text("Compress PDF Size") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1808,6 +2305,8 @@ fun OfficialStampDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = "Official Rubber Stamp Maker",
@@ -2051,4 +2550,78 @@ fun OfficialStampDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReminderExpiryDialog(
+    initialExpiryMillis: Long,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onSave: (Long, String) -> Unit
+) {
+    var selectedExpiry by remember { mutableStateOf(initialExpiryMillis) }
+    var noteText by remember { mutableStateOf(initialNote) }
+    val dayMs = 86_400_000L
+    val dateFmt = remember { java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
+        title = { Text("Expiry & Bill Reminder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (selectedExpiry > 0L) {
+                        "Due date: ${dateFmt.format(java.util.Date(selectedExpiry))}"
+                    } else {
+                        "Pick a due or expiry date for IDs, warranties, or bills."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(7L to "+7d", 30L to "+30d", 90L to "+90d", 365L to "+1 yr").forEach { (days, label) ->
+                        val target = remember(days) { System.currentTimeMillis() + days * dayMs }
+                        FilterChip(
+                            selected = selectedExpiry > 0L && kotlin.math.abs(selectedExpiry - target) < dayMs,
+                            onClick = { selectedExpiry = System.currentTimeMillis() + days * dayMs },
+                            label = { Text(label) }
+                        )
+                    }
+                    if (selectedExpiry > 0L) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { selectedExpiry = 0L },
+                            label = { Text("Clear") }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Short note (e.g. Electricity bill)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("reminder_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(selectedExpiry, noteText) },
+                modifier = Modifier.testTag("save_reminder_button")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 

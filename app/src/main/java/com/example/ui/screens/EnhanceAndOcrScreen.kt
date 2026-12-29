@@ -12,10 +12,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Approval
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
@@ -67,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +102,8 @@ import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
 import com.example.ui.theme.GlassScreenBackground
+import com.example.ui.theme.GlassTabItem
+import com.example.ui.theme.GlassTabs
 import com.example.ui.theme.LuminousCyan
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.example.utils.LocalHaptics
@@ -126,6 +134,8 @@ fun EnhanceAndOcrScreen(
     var showStampDialog by remember { mutableStateOf(false) }
     var showScriptMenu by remember { mutableStateOf(false) }
     var highlightedBlockText by remember { mutableStateOf<String?>(null) }
+    var showBeforeAfterCompare by remember { mutableStateOf(false) }
+    var compareSplitFraction by remember { mutableFloatStateOf(0.5f) }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -149,9 +159,12 @@ fun EnhanceAndOcrScreen(
             ) {
                 Text("No scanned pages in current session.")
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = onAddMorePages) {
-                    Text("Capture or Import Page")
-                }
+                GlassActionButton(
+                    text = "Capture or Import Page",
+                    icon = Icons.Default.AddAPhoto,
+                    isPrimary = true,
+                    onClick = onAddMorePages
+                )
             }
         }
         return
@@ -208,26 +221,23 @@ fun EnhanceAndOcrScreen(
                 }
             }
 
-            // Mode Tabs: Enhance vs OCR
-            PrimaryTabRow(
-                selectedTabIndex = activeTab,
-                containerColor = Color.Transparent,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) {
-                Tab(
-                    selected = activeTab == 0,
-                    onClick = { activeTab = 0 },
-                    text = { Text("Enhance") },
-                    icon = { Icon(Icons.Default.Tune, contentDescription = null) }
-                )
-                Tab(
-                    selected = activeTab == 1,
-                    onClick = { activeTab = 1 },
-                    text = { Text("OCR Text") },
-                    icon = { Icon(Icons.Default.TextFields, contentDescription = null) },
-                    modifier = Modifier.testTag("ocr_tab_button")
-                )
-            }
+            // "Travel" verb: Refracting Liquid Glass Segmented Tabs
+            GlassTabs(
+                selectedIndex = activeTab,
+                onSelect = { activeTab = it },
+                items = listOf(
+                    GlassTabItem(
+                        label = "Enhance",
+                        icon = Icons.Default.Tune
+                    ),
+                    GlassTabItem(
+                        label = "OCR Text",
+                        icon = Icons.Default.TextFields,
+                        testTag = "ocr_tab_button"
+                    )
+                ),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
 
             // Business Card Parsed Banner if captured in Business Card mode
             session.businessCardInfo?.let { card ->
@@ -251,17 +261,31 @@ fun EnhanceAndOcrScreen(
                 }
             }
 
-            // Main Image Canvas with Interactive OCR Bounding Box Highlights
-            Box(
+            // Main Image Canvas with optional Before/After Compare Slider & OCR Highlights
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(if (activeTab == 0) 1f else 0.40f)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color.White)
-                    .border(1.dp, Color.White, RoundedCornerShape(20.dp)),
+                    .border(1.dp, Color.White, RoundedCornerShape(20.dp))
+                    .then(
+                        if (showBeforeAfterCompare && activeTab == 0) {
+                            Modifier.pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, _ ->
+                                    change.consume()
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    compareSplitFraction = (change.position.x / w).coerceIn(0.08f, 0.92f)
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
+                // Enhanced / Clear B&W Result (full width)
                 Image(
                     bitmap = activePage.enhancedBitmap.asImageBitmap(),
                     contentDescription = "Enhanced document page",
@@ -270,6 +294,89 @@ fun EnhanceAndOcrScreen(
                         .fillMaxSize()
                         .padding(8.dp)
                 )
+
+                // Original Cropped Image clipped to the left of the draggable divider when comparing
+                if (showBeforeAfterCompare && activeTab == 0) {
+                    val leftClipShape = remember(compareSplitFraction) {
+                        GenericShape { size, _ ->
+                            moveTo(0f, 0f)
+                            lineTo(size.width * compareSplitFraction, 0f)
+                            lineTo(size.width * compareSplitFraction, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                    }
+                    Image(
+                        bitmap = activePage.croppedBitmap.asImageBitmap(),
+                        contentDescription = "Original before filter",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
+                            .clip(leftClipShape)
+                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val dx = size.width * compareSplitFraction
+                        drawLine(
+                            color = LuminousCyan,
+                            start = Offset(dx, 0f),
+                            end = Offset(dx, size.height),
+                            strokeWidth = 4f
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 18f,
+                            center = Offset(dx, size.height / 2f)
+                        )
+                        drawCircle(
+                            color = ElectricTeal,
+                            radius = 18f,
+                            center = Offset(dx, size.height / 2f),
+                            style = Stroke(width = 4f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Surface(shape = CircleShape, color = Color(0xBB0F172A)) {
+                            Text("Original", style = MaterialTheme.typography.labelSmall, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
+                        Surface(shape = CircleShape, color = Color(0xBB0F172A)) {
+                            Text(activePage.filter.label, style = MaterialTheme.typography.labelSmall, color = LuminousCyan, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
+                    }
+                }
+
+                // Toggle Before / After Compare button in top-right (Enhance tab)
+                if (activeTab == 0) {
+                    Surface(
+                        onClick = { showBeforeAfterCompare = !showBeforeAfterCompare },
+                        shape = CircleShape,
+                        color = if (showBeforeAfterCompare) ElectricTeal else Color(0xBB0F172A),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .testTag("enhance_compare_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Compare, contentDescription = "Compare Before and After", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (showBeforeAfterCompare) "Comparing" else "Compare",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
 
                 if (activeTab == 1 && activePage.ocrBlocks.isNotEmpty()) {
                     Canvas(
@@ -354,8 +461,12 @@ fun EnhanceAndOcrScreen(
                     contrast = activePage.contrast,
                     showSliders = showAdjustSliders,
                     canDeletePage = session.pages.size > 1,
+                    pageCount = session.pages.size,
                     onFilterSelected = { filter ->
                         viewModel.applyFilterAndAdjustmentsToActivePage(filter = filter)
+                    },
+                    onApplyFilterAll = { filter ->
+                        viewModel.applyFilterToAllPages(filter)
                     },
                     onManualCropEdges = {
                         viewModel.reCropActiveDraftPage(onNavigateToCrop = onAddMorePages)
@@ -475,7 +586,11 @@ fun EnhanceAndOcrScreen(
     }
 
     if (showSavePdfDialog) {
+        val combinedOcr = remember(session.pages) {
+            session.pages.joinToString("\n") { it.ocrText }
+        }
         SavePdfOptionsDialog(
+            ocrPreviewText = combinedOcr,
             defaultPageSize = settings.defaultPageSize,
             defaultQuality = settings.defaultPdfQuality,
             defaultSearchable = settings.defaultSearchablePdf,
@@ -506,7 +621,9 @@ private fun EnhanceControlsPanel(
     contrast: Float,
     showSliders: Boolean,
     canDeletePage: Boolean,
+    pageCount: Int,
     onFilterSelected: (ScanFilter) -> Unit,
+    onApplyFilterAll: (ScanFilter) -> Unit,
     onManualCropEdges: () -> Unit,
     onToggleSliders: () -> Unit,
     onBrightnessContrastChange: (Float, Float) -> Unit,
@@ -551,6 +668,39 @@ private fun EnhanceControlsPanel(
                         },
                         label = { Text(filter.label) },
                         modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                    )
+                }
+            }
+
+            if (pageCount > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassActionButton(
+                        text = "Clear All ($pageCount)",
+                        isPrimary = false,
+                        height = 36.dp,
+                        onClick = {
+                            haptics.click()
+                            onApplyFilterAll(ScanFilter.CLEAR)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("batch_clear_all_button")
+                    )
+                    GlassActionButton(
+                        text = "B&W Print All ($pageCount)",
+                        isPrimary = false,
+                        height = 36.dp,
+                        onClick = {
+                            haptics.click()
+                            onApplyFilterAll(ScanFilter.BW)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("batch_bw_all_button")
                     )
                 }
             }
@@ -666,8 +816,7 @@ private fun EnhanceControlsPanel(
                 )
                 if (canDeletePage) {
                     IconButton(
-                        onClick = onDeletePage,
-                        modifier = Modifier.size(40.dp)
+                        onClick = onDeletePage
                     ) {
                         Icon(
                             Icons.Default.Delete,
@@ -866,6 +1015,7 @@ private fun OcrControlsPanel(
 
 @Composable
 private fun SavePdfOptionsDialog(
+    ocrPreviewText: String = "",
     defaultPageSize: PdfPageSize,
     defaultQuality: PdfQuality,
     defaultSearchable: Boolean,
@@ -882,8 +1032,11 @@ private fun SavePdfOptionsDialog(
         password: String
     ) -> Unit
 ) {
-    var title by remember { mutableStateOf("Scan_${System.currentTimeMillis() / 1000}") }
-    var selectedCategory by remember { mutableStateOf(DocumentCategory.SCAN.label) }
+    val suggestion = remember(ocrPreviewText) {
+        com.example.utils.SmartDocumentHelper.suggestTitleAndCategory(ocrPreviewText)
+    }
+    var title by remember(suggestion.title) { mutableStateOf(suggestion.title) }
+    var selectedCategory by remember(suggestion.category) { mutableStateOf(suggestion.category.label) }
     var selectedFolderId by remember { mutableStateOf("") }
     var pageSize by remember { mutableStateOf(defaultPageSize) }
     var quality by remember { mutableStateOf(defaultQuality) }
@@ -893,6 +1046,8 @@ private fun SavePdfOptionsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = com.example.ui.theme.LiquidGlassDialogShape,
+        containerColor = com.example.ui.theme.liquidGlassDialogContainerColor(),
         title = { Text("Create Searchable PDF") },
         text = {
             Column(
@@ -905,6 +1060,9 @@ private fun SavePdfOptionsDialog(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Document Title") },
+                    supportingText = if (ocrPreviewText.trim().length >= 8) {
+                        { Text("Smart suggestion from OCR • Category: ${suggestion.category.label}") }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

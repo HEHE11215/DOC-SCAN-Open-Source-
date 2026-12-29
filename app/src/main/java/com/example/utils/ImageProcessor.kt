@@ -122,13 +122,38 @@ object ImageProcessor {
             }
         }
 
-        val gradThreshold = (maxGrad * 0.22f).toInt().coerceAtLeast(28)
-        val brightThreshold = (meanLuma + 12).coerceIn(95, 215)
+        val gradThreshold = (maxGrad * 0.24f).toInt().coerceAtLeast(32)
 
-        var tl = PointF(0.08f, 0.08f)
-        var tr = PointF(0.92f, 0.08f)
-        var br = PointF(0.92f, 0.92f)
-        var bl = PointF(0.08f, 0.92f)
+        // Histogram-based (Otsu-style) paper luminance split for more reliable desk vs. page detection
+        val hist = IntArray(256)
+        for (l in luma) hist[l.coerceIn(0, 255)]++
+        val total = luma.size.coerceAtLeast(1)
+        var sumAll = 0.0
+        for (i in 0..255) sumAll += i.toDouble() * hist[i]
+        var sumBg = 0.0
+        var wBg = 0
+        var maxVar = -1.0
+        var otsuThresh = (meanLuma + 12).coerceIn(95, 215)
+        for (t in 0..255) {
+            wBg += hist[t]
+            if (wBg == 0) continue
+            val wFg = total - wBg
+            if (wFg == 0) break
+            sumBg += t.toDouble() * hist[t]
+            val mBg = sumBg / wBg
+            val mFg = (sumAll - sumBg) / wFg
+            val between = wBg.toDouble() * wFg.toDouble() * (mBg - mFg) * (mBg - mFg)
+            if (between > maxVar) {
+                maxVar = between
+                otsuThresh = t
+            }
+        }
+        val brightThreshold = otsuThresh.coerceIn(85, 220)
+
+        var tl = PointF(0.06f, 0.06f)
+        var tr = PointF(0.94f, 0.06f)
+        var br = PointF(0.94f, 0.94f)
+        var bl = PointF(0.06f, 0.94f)
 
         var bestTlDist = Float.MAX_VALUE
         var bestTrDist = Float.MAX_VALUE
@@ -136,15 +161,22 @@ object ImageProcessor {
         var bestBlDist = Float.MAX_VALUE
         var edgeHits = 0
 
-        val marginX = (targetW * 0.03f).toInt().coerceAtLeast(2)
-        val marginY = (targetH * 0.03f).toInt().coerceAtLeast(2)
+        val marginX = (targetW * 0.035f).toInt().coerceAtLeast(3)
+        val marginY = (targetH * 0.035f).toInt().coerceAtLeast(3)
 
         for (y in marginY until targetH - marginY) {
             for (x in marginX until targetW - marginX) {
                 val idx = y * targetW + x
-                val isStrongEdge = grad[idx] >= gradThreshold
-                val isBrightPaperBoundary = luma[idx] >= brightThreshold && grad[idx] >= (gradThreshold * 0.6f).toInt()
-                if (isStrongEdge || isBrightPaperBoundary) {
+                val gMag = grad[idx]
+                val lVal = luma[idx]
+                val isStrongEdge = gMag >= gradThreshold
+                val isBrightPaperBoundary = lVal >= brightThreshold && gMag >= (gradThreshold * 0.55f).toInt()
+                // Require at least 2 strong neighboring edge pixels to suppress isolated texture noise
+                val neighbors = (if (grad[idx - 1] >= gradThreshold * 0.6f) 1 else 0) +
+                    (if (grad[idx + 1] >= gradThreshold * 0.6f) 1 else 0) +
+                    (if (grad[idx - targetW] >= gradThreshold * 0.6f) 1 else 0) +
+                    (if (grad[idx + targetW] >= gradThreshold * 0.6f) 1 else 0)
+                if ((isStrongEdge || isBrightPaperBoundary) && neighbors >= 2) {
                     edgeHits++
                     val nx = x.toFloat() / targetW
                     val ny = y.toFloat() / targetH
@@ -173,21 +205,25 @@ object ImageProcessor {
             }
         }
 
-        val minSpan = 0.22f
-        if (edgeHits < 20 || (tr.x - tl.x) < minSpan || (bl.y - tl.y) < minSpan) {
+        val minSpan = 0.25f
+        val topSpan = tr.x - tl.x
+        val botSpan = br.x - bl.x
+        val leftSpan = bl.y - tl.y
+        val rightSpan = br.y - tr.y
+        if (edgeHits < 28 || topSpan < minSpan || botSpan < minSpan || leftSpan < minSpan || rightSpan < minSpan) {
             return@withContext NormalizedQuad(
-                topLeft = PointF(0.06f, 0.06f),
-                topRight = PointF(0.94f, 0.06f),
-                bottomRight = PointF(0.94f, 0.94f),
-                bottomLeft = PointF(0.06f, 0.94f)
+                topLeft = PointF(0.05f, 0.05f),
+                topRight = PointF(0.95f, 0.05f),
+                bottomRight = PointF(0.95f, 0.95f),
+                bottomLeft = PointF(0.05f, 0.95f)
             )
         }
 
         NormalizedQuad(
-            topLeft = PointF(tl.x.coerceIn(0.02f, 0.46f), tl.y.coerceIn(0.02f, 0.46f)),
-            topRight = PointF(tr.x.coerceIn(0.54f, 0.98f), tr.y.coerceIn(0.02f, 0.46f)),
-            bottomRight = PointF(br.x.coerceIn(0.54f, 0.98f), br.y.coerceIn(0.54f, 0.98f)),
-            bottomLeft = PointF(bl.x.coerceIn(0.02f, 0.46f), bl.y.coerceIn(0.54f, 0.98f))
+            topLeft = PointF(tl.x.coerceIn(0.02f, 0.45f), tl.y.coerceIn(0.02f, 0.45f)),
+            topRight = PointF(tr.x.coerceIn(0.55f, 0.98f), tr.y.coerceIn(0.02f, 0.45f)),
+            bottomRight = PointF(br.x.coerceIn(0.55f, 0.98f), br.y.coerceIn(0.55f, 0.98f)),
+            bottomLeft = PointF(bl.x.coerceIn(0.02f, 0.45f), bl.y.coerceIn(0.55f, 0.98f))
         )
     }
 

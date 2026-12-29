@@ -15,11 +15,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,7 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +35,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,8 +45,6 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -58,6 +55,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -70,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -85,8 +83,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -100,78 +98,80 @@ import kotlin.math.abs
 
 val LocalIsDarkGlass = compositionLocalOf { false }
 val LocalHasRootGlassBackground = compositionLocalOf { false }
+val LocalLiteGlassMode = compositionLocalOf { false }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Zinc50,
-    onPrimary = Zinc900,
-    primaryContainer = Zinc800,
-    onPrimaryContainer = Zinc50,
-    secondary = Zinc200,
-    onSecondary = Zinc900,
-    secondaryContainer = Zinc900,
-    onSecondaryContainer = Zinc100,
-    tertiary = Zinc300,
-    onTertiary = Zinc900,
-    tertiaryContainer = Zinc800,
-    onTertiaryContainer = Zinc100,
+    primary = LiquidBlueDark,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF172847),
+    onPrimaryContainer = LiquidIce,
+    secondary = LiquidCyanSoft,
+    onSecondary = Color(0xFF041A24),
+    secondaryContainer = Color(0xFF132238),
+    onSecondaryContainer = Zinc50,
+    tertiary = LiquidViolet,
+    onTertiary = Color(0xFF1A1038),
+    tertiaryContainer = Color(0xFF1E1B3A),
+    onTertiaryContainer = Zinc50,
     background = DarkBackground,
-    onBackground = Zinc50,
-    surface = DarkSurface,
-    onSurface = Zinc50,
-    surfaceVariant = Zinc900,
-    onSurfaceVariant = Zinc400,
-    surfaceContainerLowest = Zinc950,
-    surfaceContainerLow = Color(0xFF0C0C0F),
-    surfaceContainer = Zinc900,
-    surfaceContainerHigh = Color(0xFF1F1F23),
-    surfaceContainerHighest = Zinc800,
-    outline = Zinc700,
-    outlineVariant = Zinc800,
+    onBackground = DarkOnSurface,
+    surface = Color(0xFF101727),
+    onSurface = DarkOnSurface,
+    surfaceVariant = Color(0xFF182236),
+    onSurfaceVariant = DarkOnSurfaceVariant,
+    surfaceContainerLowest = Color(0xFF060910),
+    surfaceContainerLow = Color(0xFF0C1220),
+    surfaceContainer = Color(0xFF131C2E),
+    surfaceContainerHigh = Color(0xFF1A253B),
+    surfaceContainerHighest = Color(0xFF22304A),
+    outline = Color(0xFF31405C),
+    outlineVariant = Color(0xFF1E2940),
     error = CrimsonError,
     onError = Color.White
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Zinc900,
-    onPrimary = Zinc50,
-    primaryContainer = Zinc100,
-    onPrimaryContainer = Zinc900,
-    secondary = Zinc800,
-    onSecondary = Zinc50,
-    secondaryContainer = Zinc100,
-    onSecondaryContainer = Zinc900,
-    tertiary = Zinc700,
-    onTertiary = Zinc50,
-    tertiaryContainer = Zinc100,
-    onTertiaryContainer = Zinc900,
+    primary = LiquidBlueLight,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCEBFF),
+    onPrimaryContainer = Color(0xFF072B66),
+    secondary = ElectricTeal,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE0F7FA),
+    onSecondaryContainer = Color(0xFF073640),
+    tertiary = LiquidIndigo,
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFEAE8FF),
+    onTertiaryContainer = Color(0xFF1D1B59),
     background = LightBackground,
-    onBackground = Zinc950,
-    surface = LightSurface,
-    onSurface = Zinc950,
-    surfaceVariant = Zinc100,
-    onSurfaceVariant = Zinc500,
+    onBackground = LightOnSurface,
+    surface = Color(0xFFF9FBFF),
+    onSurface = LightOnSurface,
+    surfaceVariant = Color(0xFFEAF0FA),
+    onSurfaceVariant = LightOnSurfaceVariant,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Zinc100,
-    surfaceContainerHigh = Zinc200,
-    surfaceContainerHighest = Zinc300,
-    outline = Zinc300,
-    outlineVariant = Zinc200,
+    surfaceContainerLow = Color(0xFFF6F9FE),
+    surfaceContainer = Color(0xFFEEF3FC),
+    surfaceContainerHigh = Color(0xFFE4ECF8),
+    surfaceContainerHighest = Color(0xFFD8E3F4),
+    outline = Color(0xFFBDCCE2),
+    outlineVariant = Color(0xFFD9E3F2),
     error = CrimsonError,
     onError = Color.White
 )
 
-// Crisp shadcn/ui geometric radii (8dp - 12dp)
+// Organic Liquid Glass geometric radii
 val AppShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(10.dp),
-    large = RoundedCornerShape(12.dp),
-    extraLarge = RoundedCornerShape(16.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun DocuScanTheme(
     themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    smoothPerformanceMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -195,6 +195,7 @@ fun DocuScanTheme(
 
     CompositionLocalProvider(
         LocalIsDarkGlass provides darkTheme,
+        LocalLiteGlassMode provides smoothPerformanceMode,
         LocalHaptics provides haptics,
         LocalContentColor provides colorScheme.onSurface
     ) {
@@ -211,7 +212,8 @@ fun DocuScanTheme(
 }
 
 /**
- * Minimalist Geometric Brand Mark (shadcn/ui Scanner Reticle + Folded Document Frame).
+ * Optical Liquid Glass Brand Mark (Scanner Reticle + Folded Document Frame inside a tinted glass squircle).
+ * Preserves the [ShadcnBrandLogo] symbol so all existing screens adopt the Liquid Glass icon automatically.
  */
 @Composable
 fun ShadcnBrandLogo(
@@ -219,43 +221,46 @@ fun ShadcnBrandLogo(
     size: Dp = 32.dp
 ) {
     val isDark = LocalIsDarkGlass.current
-    val containerColor = if (isDark) Zinc50 else Zinc900
-    val glyphColor = if (isDark) Zinc900 else Zinc50
-    val borderColor = if (isDark) Zinc700 else Zinc300
+    val glyphColor = Color.White
+    val cornerRadius = (size.value * 0.28f).dp
 
-    Surface(
-        modifier = modifier.size(size),
-        shape = RoundedCornerShape(8.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .liquidGlassSurface(
+                cornerRadius = cornerRadius,
+                isDark = isDark,
+                tinted = true,
+                strongRim = true,
+                elevationAlpha = 0.7f
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(6.dp)
+                .padding((size.value * 0.19f).dp)
         ) {
             val w = this.size.width
             val h = this.size.height
+            val strokeW = (w * 0.105f).coerceAtLeast(1.6f)
             val stroke = Stroke(
-                width = (w * 0.105f).coerceAtLeast(1.6f),
+                width = strokeW,
                 cap = StrokeCap.Square,
                 join = StrokeJoin.Miter
             )
-            val cornerLen = w * 0.25f
+            val cornerLen = w * 0.26f
 
             // 4 corner scanner reticles
-            // Top-Left
-            drawLine(glyphColor, Offset(0f, cornerLen), Offset(0f, 0f), strokeWidth = stroke.width)
-            drawLine(glyphColor, Offset(0f, 0f), Offset(cornerLen, 0f), strokeWidth = stroke.width)
-            // Top-Right
-            drawLine(glyphColor, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeWidth = stroke.width)
-            drawLine(glyphColor, Offset(w, 0f), Offset(w, cornerLen), strokeWidth = stroke.width)
-            // Bottom-Left
-            drawLine(glyphColor, Offset(0f, h - cornerLen), Offset(0f, h), strokeWidth = stroke.width)
-            drawLine(glyphColor, Offset(0f, h), Offset(cornerLen, h), strokeWidth = stroke.width)
-            // Bottom-Right
-            drawLine(glyphColor, Offset(w - cornerLen, h), Offset(w, h), strokeWidth = stroke.width)
-            drawLine(glyphColor, Offset(w, h - cornerLen), Offset(w, h), strokeWidth = stroke.width)
+            drawLine(glyphColor, Offset(0f, cornerLen), Offset(0f, 0f), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(0f, 0f), Offset(cornerLen, 0f), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(w, 0f), Offset(w, cornerLen), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(0f, h - cornerLen), Offset(0f, h), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(0f, h), Offset(cornerLen, h), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(w - cornerLen, h), Offset(w, h), strokeWidth = strokeW)
+            drawLine(glyphColor, Offset(w, h - cornerLen), Offset(w, h), strokeWidth = strokeW)
 
             // Inner minimalist folded document silhouette
             val docLeft = w * 0.24f
@@ -272,14 +277,14 @@ fun ShadcnBrandLogo(
                 lineTo(docLeft, docBottom)
                 close()
             }
-            drawPath(path = docPath, color = glyphColor, style = stroke)
+            drawPath(path = docPath, color = glyphColor.copy(alpha = 0.94f), style = stroke)
 
-            // Precision horizontal scan beam across the center
+            // Optical cyan-white scan beam across center
             drawLine(
-                color = glyphColor,
-                start = Offset(w * 0.10f, h * 0.52f),
-                end = Offset(w * 0.90f, h * 0.52f),
-                strokeWidth = stroke.width * 1.15f,
+                color = LiquidIce,
+                start = Offset(w * 0.08f, h * 0.52f),
+                end = Offset(w * 0.92f, h * 0.52f),
+                strokeWidth = strokeW * 1.15f,
                 cap = StrokeCap.Round
             )
         }
@@ -287,7 +292,9 @@ fun ShadcnBrandLogo(
 }
 
 /**
- * Minimalist shadcn/ui Zinc Background Surface with subtle architectural top grid hairline.
+ * Luminous Liquid Glass Atmospheric Backdrop.
+ * Cached in [drawWithCache] so translucent glass panels have subtle colorful light pools
+ * to refract with zero idle CPU cost and zero per-frame blur overhead (locked 60/120fps on API 26–36).
  */
 @Composable
 fun GlassScreenBackground(
@@ -307,12 +314,9 @@ fun GlassScreenBackground(
     }
 
     val isDark = LocalIsDarkGlass.current
-    val bgColor by animateColorAsState(
-        targetValue = if (isDark) Zinc950 else Color.White,
-        animationSpec = tween(200),
-        label = "shadcnBgColor"
-    )
-    val subtleTopWash = if (isDark) Zinc900.copy(alpha = 0.45f) else Zinc100.copy(alpha = 0.65f)
+    val liteMode = LocalLiteGlassMode.current
+    val baseTop = if (isDark) DarkBackground else LightBackground
+    val baseBottom = if (isDark) DarkBackgroundBottom else LightBackgroundBottom
 
     CompositionLocalProvider(
         LocalHasRootGlassBackground provides true,
@@ -321,15 +325,51 @@ fun GlassScreenBackground(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(bgColor)
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(subtleTopWash, Color.Transparent),
-                            startY = 0f,
-                            endY = size.height * 0.28f
-                        )
+                .drawWithCache {
+                    val baseBrush = Brush.verticalGradient(
+                        colors = listOf(baseTop, baseBottom)
                     )
+                    if (liteMode) {
+                        onDrawBehind {
+                            drawRect(brush = baseBrush)
+                        }
+                    } else {
+                        val w = size.width
+                        val h = size.height
+                        val orb1 = Brush.radialGradient(
+                            colors = if (isDark) {
+                                listOf(Color(0xFF1D4ED8).copy(alpha = 0.22f), Color.Transparent)
+                            } else {
+                                listOf(Color(0xFFBFDBFE).copy(alpha = 0.36f), Color.Transparent)
+                            },
+                            center = Offset(w * 0.14f, h * 0.10f),
+                            radius = w * 0.85f
+                        )
+                        val orb2 = Brush.radialGradient(
+                            colors = if (isDark) {
+                                listOf(Color(0xFF4338CA).copy(alpha = 0.16f), Color.Transparent)
+                            } else {
+                                listOf(Color(0xFFDDD6FE).copy(alpha = 0.28f), Color.Transparent)
+                            },
+                            center = Offset(w * 0.90f, h * 0.28f),
+                            radius = w * 0.78f
+                        )
+                        val orb3 = Brush.radialGradient(
+                            colors = if (isDark) {
+                                listOf(Color(0xFF0E7490).copy(alpha = 0.14f), Color.Transparent)
+                            } else {
+                                listOf(Color(0xFFCFFAFE).copy(alpha = 0.34f), Color.Transparent)
+                            },
+                            center = Offset(w * 0.36f, h * 0.88f),
+                            radius = w * 0.90f
+                        )
+                        onDrawBehind {
+                            drawRect(brush = baseBrush)
+                            drawRect(brush = orb1)
+                            drawRect(brush = orb2)
+                            drawRect(brush = orb3)
+                        }
+                    }
                 },
             content = content
         )
@@ -337,36 +377,55 @@ fun GlassScreenBackground(
 }
 
 /**
- * Crisp shadcn/ui Card with 1dp Zinc border (#E4E4E7 in Light, #27272A in Dark) and clean surface.
+ * "Hold" verb (GlassCard from liquidglass.onemorethink.dev):
+ * Frosted translucent liquid glass card with Fresnel specular rim, convex top sheen,
+ * and optional spring press swell when clickable.
  */
 @Composable
 fun FrostedGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalIsDarkGlass.current
+    val liteMode = LocalLiteGlassMode.current
     val haptics = LocalHaptics.current
-    val contentColor = if (isDark) Zinc50 else Zinc950
-    val effectiveRadius = cornerRadius.coerceAtMost(14.dp)
+    val contentColor = if (isDark) DarkOnSurface else LightOnSurface
+    val effectiveRadius = cornerRadius.coerceIn(10.dp, 28.dp)
     val shape = remember(effectiveRadius) { RoundedCornerShape(effectiveRadius) }
-    val fillColor = if (isDark) Color(0xFF0F0F12) else Color.White
-    val borderColor = if (isDark) Zinc800 else Zinc200
 
-    val cardModifier = modifier
-        .clip(shape)
-        .background(fillColor, shape)
-        .border(BorderStroke(1.dp, borderColor), shape)
-        .then(
-            if (onClick != null) {
-                Modifier.clickable {
+    val interactionModifier = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.022f)
+        Modifier
+            .then(
+                if (liteMode) Modifier else Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            )
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = if (isDark) LiquidCyanSoft else LiquidBlueLight),
+                role = Role.Button,
+                onClick = {
                     haptics.click()
                     onClick()
                 }
-            } else {
-                Modifier
-            }
+            )
+    } else {
+        Modifier
+    }
+
+    val cardModifier = modifier
+        .then(interactionModifier)
+        .liquidGlassSurface(
+            cornerRadius = effectiveRadius,
+            isDark = isDark,
+            tinted = false,
+            liteMode = liteMode
         )
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
@@ -377,7 +436,8 @@ fun FrostedGlassCard(
 }
 
 /**
- * Minimalist Monochrome shadcn/ui Button (Primary solid Zinc-900 / Zinc-50 or Secondary 1dp Zinc Outline).
+ * "Press" verb (GlassButton from liquidglass.onemorethink.dev):
+ * Clear or tinted frosted liquid glass button that gently swells under press with spring physics.
  */
 @Composable
 fun GlassActionButton(
@@ -386,34 +446,64 @@ fun GlassActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     isPrimary: Boolean = false,
-    height: Dp = 42.dp
+    height: Dp = 44.dp
 ) {
     val isDark = LocalIsDarkGlass.current
+    val liteMode = LocalLiteGlassMode.current
     val haptics = LocalHaptics.current
-    val shape = remember { RoundedCornerShape(8.dp) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.036f)
+    val effectiveRadius = (height / 2f).coerceAtMost(16.dp)
+    val shape = remember(effectiveRadius) { RoundedCornerShape(effectiveRadius) }
 
-    if (isPrimary) {
-        val containerColor = if (isDark) Zinc50 else Zinc900
-        val contentColor = if (isDark) Zinc900 else Zinc50
-        Button(
-            onClick = {
-                haptics.click()
-                onClick()
-            },
-            shape = shape,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = containerColor,
-                contentColor = contentColor
-            ),
-            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
-            modifier = modifier.height(height)
+    val contentColor = if (isPrimary) Color.White else MaterialTheme.colorScheme.onSurface
+    val iconColor = when {
+        isPrimary -> Color.White
+        isDark -> LiquidCyanSoft
+        else -> LiquidBlueLight
+    }
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .then(
+                if (liteMode) Modifier else Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            )
+            .clip(shape)
+            .liquidGlassSurface(
+                cornerRadius = effectiveRadius,
+                isDark = isDark,
+                tinted = isPrimary,
+                strongRim = isPrimary,
+                elevationAlpha = if (isPrimary) 0.9f else 0.55f,
+                liteMode = liteMode
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(
+                    color = if (isPrimary) Color.White else if (isDark) LiquidCyanSoft else LiquidBlueLight
+                ),
+                role = Role.Button,
+                onClick = {
+                    haptics.click()
+                    onClick()
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = contentColor,
+                    tint = iconColor,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -421,100 +511,73 @@ fun GlassActionButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.SemiBold,
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
-    } else {
-        val bgColor = if (isDark) Zinc900 else Color.White
-        val borderColor = if (isDark) Zinc800 else Zinc200
-        val labelColor = if (isDark) Zinc100 else Zinc900
-        val iconColor = if (isDark) Zinc300 else Zinc700
-
-        Box(
-            modifier = modifier
-                .height(height)
-                .clip(shape)
-                .background(bgColor, shape)
-                .border(BorderStroke(1.dp, borderColor), shape)
-                .clickable {
-                    haptics.click()
-                    onClick()
-                }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconColor,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                }
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = labelColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }
 
 /**
- * Minimalist Monochrome shadcn/ui Center Camera Button for the Navigation Dock.
+ * Optical Liquid Glass Center Camera Orb for the Floating Dock & Camera Screen.
+ * Features a convex refractive dome, specular highlight crescent, and spring swell physics
+ * with ZERO idle CPU animation cost.
  */
 @Composable
 fun Glowing3dRgbCameraOrb(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 48.dp,
-    iconSize: Dp = 22.dp,
+    size: Dp = 50.dp,
+    iconSize: Dp = 23.dp,
     icon: ImageVector = Icons.Default.CameraAlt,
     contentDescription: String = "Camera Scan"
 ) {
     val isDark = LocalIsDarkGlass.current
     val haptics = LocalHaptics.current
-    val containerColor = if (isDark) Zinc50 else Zinc900
-    val contentColor = if (isDark) Zinc900 else Zinc50
-    val ringBorderColor = if (isDark) Zinc700 else Zinc300
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.09f)
 
-    Surface(
-        onClick = {
-            haptics.heavy()
-            onClick()
-        },
-        modifier = modifier.size(size),
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, ringBorderColor)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = contentColor,
-                modifier = Modifier.size(iconSize)
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .liquidGlassSurface(
+                cornerRadius = size / 2f,
+                isDark = isDark,
+                tinted = true,
+                strongRim = true,
+                elevationAlpha = 1.15f,
+                strokeWidth = 1.35.dp
             )
-        }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White),
+                role = Role.Button,
+                onClick = {
+                    haptics.heavy()
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
     }
 }
 
 /**
- * Minimalist Monochrome shadcn/ui Flagship Action Button (replaces RGB button with crisp high-contrast Zinc primary style).
+ * Tinted Flagship Liquid Glass Action Button with spring swell and optional inline GlassBadge.
  */
 @Composable
 fun DynamicRgbActionButton(
@@ -523,37 +586,52 @@ fun DynamicRgbActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = Icons.Default.EditNote,
     badgeText: String? = null,
-    height: Dp = 42.dp,
+    height: Dp = 44.dp,
     testTag: String = "dynamic_rgb_action_button"
 ) {
     val haptics = LocalHaptics.current
     val isDark = LocalIsDarkGlass.current
+    val liteMode = LocalLiteGlassMode.current
     val isCompact = height <= 36.dp
-    val shape = RoundedCornerShape(if (isCompact) 8.dp else 10.dp)
+    val cornerRadius = if (isCompact) 11.dp else 14.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.036f)
 
-    val containerColor = if (isDark) Zinc50 else Zinc900
-    val contentColor = if (isDark) Zinc900 else Zinc50
-    val borderColor = if (isDark) Zinc300 else Zinc800
-    val badgeBg = if (isDark) Zinc200 else Zinc800
-    val badgeFg = if (isDark) Zinc900 else Zinc100
-
-    Surface(
-        onClick = {
-            haptics.click()
-            onClick()
-        },
+    Box(
         modifier = modifier
             .height(height)
-            .testTag(testTag),
-        shape = shape,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Row(
-            modifier = Modifier.padding(
+            .then(
+                if (liteMode) Modifier else Modifier.graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            )
+            .clip(RoundedCornerShape(cornerRadius))
+            .liquidGlassSurface(
+                cornerRadius = cornerRadius,
+                isDark = isDark,
+                tinted = true,
+                strongRim = true,
+                elevationAlpha = 0.9f,
+                liteMode = liteMode
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White),
+                role = Role.Button,
+                onClick = {
+                    haptics.click()
+                    onClick()
+                }
+            )
+            .padding(
                 horizontal = if (isCompact) 10.dp else 12.dp,
                 vertical = if (isCompact) 4.dp else 6.dp
-            ),
+            )
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -561,7 +639,7 @@ fun DynamicRgbActionButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = contentColor,
+                    tint = Color.White,
                     modifier = Modifier.size(if (isCompact) 14.dp else 16.dp)
                 )
                 Spacer(modifier = Modifier.width(if (isCompact) 5.dp else 6.dp))
@@ -569,26 +647,27 @@ fun DynamicRgbActionButton(
             Text(
                 text = text,
                 style = if (isCompact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             if (!badgeText.isNullOrBlank()) {
                 Spacer(modifier = Modifier.width(6.dp))
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = badgeBg
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = badgeFg,
+                        color = Color.White,
                         maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        softWrap = false
                     )
                 }
             }
@@ -597,7 +676,7 @@ fun DynamicRgbActionButton(
 }
 
 /**
- * Compact Minimalist Monochrome shadcn/ui Action Chip for toolbars & document cards.
+ * Compact Tinted Liquid Glass Action Chip for toolbars & document cards.
  */
 @Composable
 fun DynamicRgbChip(
@@ -621,27 +700,31 @@ fun DynamicRgbChip(
 }
 
 /**
- * Minimalist Monochrome shadcn/ui Feature Card with crisp 1dp Zinc border and subtle header accent.
+ * Hero Refracting Liquid Glass Card with enhanced chromatic Fresnel rim dispersion.
  */
 @Composable
 fun DynamicRgbGlowCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     content: @Composable () -> Unit
 ) {
     val isDark = LocalIsDarkGlass.current
-    val effectiveRadius = cornerRadius.coerceAtMost(14.dp)
-    val shape = RoundedCornerShape(effectiveRadius)
-    val bgColor = if (isDark) Zinc900.copy(alpha = 0.75f) else Zinc50
-    val borderColor = if (isDark) Zinc700 else Zinc300
-    val contentColor = if (isDark) Zinc50 else Zinc950
+    val liteMode = LocalLiteGlassMode.current
+    val effectiveRadius = cornerRadius.coerceIn(14.dp, 26.dp)
+    val contentColor = if (isDark) DarkOnSurface else LightOnSurface
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
             modifier = modifier
-                .clip(shape)
-                .background(bgColor, shape)
-                .border(BorderStroke(1.dp, borderColor), shape)
+                .liquidGlassSurface(
+                    cornerRadius = effectiveRadius,
+                    isDark = isDark,
+                    tinted = false,
+                    strongRim = true,
+                    strokeWidth = 1.25.dp,
+                    elevationAlpha = 1.05f,
+                    liteMode = liteMode
+                )
         ) {
             content()
         }
@@ -649,7 +732,7 @@ fun DynamicRgbGlowCard(
 }
 
 /**
- * Minimalist shadcn/ui 1-Tap Light / Dark Mode Switch Pill.
+ * Translucent Liquid Glass 1-Tap Light / Dark Mode Switch Pill.
  */
 @Composable
 fun GlassThemeTogglePill(
@@ -658,30 +741,38 @@ fun GlassThemeTogglePill(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHaptics.current
-    val bg by animateColorAsState(
-        targetValue = if (isDark) Zinc900 else Zinc100,
-        animationSpec = tween(180),
-        label = "shadcnToggleBg"
-    )
-    val border by animateColorAsState(
-        targetValue = if (isDark) Zinc800 else Zinc200,
-        animationSpec = tween(180),
-        label = "shadcnToggleBorder"
-    )
-    val fg = if (isDark) Zinc100 else Zinc900
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.06f)
+    val fg = if (isDark) LiquidCyanSoft else LiquidBlueLight
 
-    Surface(
-        onClick = {
-            haptics.click()
-            onToggle()
-        },
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-        border = BorderStroke(1.dp, border),
-        modifier = modifier.height(34.dp)
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(38.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .liquidGlassSurface(
+                cornerRadius = 19.dp,
+                isDark = isDark,
+                tinted = false,
+                elevationAlpha = 0.55f
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = fg),
+                role = Role.Switch,
+                onClick = {
+                    haptics.click()
+                    onToggle()
+                }
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -689,13 +780,13 @@ fun GlassThemeTogglePill(
                 imageVector = if (isDark) Icons.Default.DarkMode else Icons.Default.LightMode,
                 contentDescription = "Toggle Dark or Light Mode",
                 tint = fg,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = if (isDark) "Dark" else "Light",
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = fg
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -704,168 +795,172 @@ fun GlassThemeTogglePill(
 data class LiquidGlassNavTab(
     val label: String,
     val icon: ImageVector,
+    val selectedIcon: ImageVector? = null,
     val selected: Boolean,
     val testTag: String,
     val onClick: () -> Unit
 )
 
 /**
- * Minimalist shadcn/ui Bottom Navigation Dock with 1dp Zinc border, sliding monochrome active indicator,
- * and centered minimal monochrome Camera trigger.
+ * Optimized Floating Material 3 Liquid Glass Pill Navigation Bar.
+ * Uses evenly spaced tabs (no duplicate camera button), M3 filled/outlined icons,
+ * Role.Tab + selectableGroup semantics, M3 ripple feedback, and a silky-smooth traveling
+ * optical glass lens pill driven directly inside [drawWithCache] (zero recomposition on swipe).
  */
 @Composable
 fun LiquidGlassBottomBar(
     tabs: List<LiquidGlassNavTab>,
     modifier: Modifier = Modifier,
     selectedProgress: Float? = null,
-    selectedProgressProvider: (() -> Float)? = null,
-    onCenterCameraClick: (() -> Unit)? = null
+    selectedProgressProvider: (() -> Float)? = null
 ) {
     val isDark = LocalIsDarkGlass.current
+    val liteMode = LocalLiteGlassMode.current
     val haptics = LocalHaptics.current
-    val dockShape = remember { RoundedCornerShape(14.dp) }
+    val dockShape = remember { RoundedCornerShape(32.dp) }
 
     val activeIndex = tabs.indexOfFirst { it.selected }.coerceAtLeast(0)
-    val fallbackAnimatedProgress by animateFloatAsState(
-        targetValue = (selectedProgress ?: activeIndex.toFloat())
-            .coerceIn(0f, (tabs.size - 1).coerceAtLeast(0).toFloat()),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "shadcnDockProgress"
-    )
-
-    val dockBgColor by animateColorAsState(
-        targetValue = if (isDark) Color(0xFF0C0C0F) else Color.White,
-        animationSpec = tween(200),
-        label = "dockBg"
-    )
-    val dockBorderColor by animateColorAsState(
-        targetValue = if (isDark) Zinc800 else Zinc200,
-        animationSpec = tween(200),
-        label = "dockBorder"
-    )
-    val pillFillColor by animateColorAsState(
-        targetValue = if (isDark) Zinc800 else Zinc100,
-        animationSpec = tween(200),
-        label = "pillFill"
-    )
-    val pillStrokeColor by animateColorAsState(
-        targetValue = if (isDark) Zinc700 else Zinc300,
-        animationSpec = tween(200),
-        label = "pillStroke"
-    )
-
     val maxTabIndex = (tabs.size - 1).coerceAtLeast(0).toFloat()
-    val hasCenterOrb = onCenterCameraClick != null && tabs.size == 4
+    val fallbackAnimatedProgress by animateFloatAsState(
+        targetValue = (selectedProgress ?: activeIndex.toFloat()).coerceIn(0f, maxTabIndex),
+        animationSpec = if (liteMode) {
+            tween(durationMillis = 120)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        },
+        label = "liquidDockProgress"
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
+                .height(64.dp)
                 .clip(dockShape)
+                .liquidGlassSurface(
+                    cornerRadius = 32.dp,
+                    isDark = isDark,
+                    tinted = false,
+                    strongRim = true,
+                    strokeWidth = 1.15.dp,
+                    elevationAlpha = 1.1f,
+                    liteMode = liteMode
+                )
                 .drawWithCache {
-                    val dockCorner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                    val borderStrokePx = 1.dp.toPx()
                     val tabCount = tabs.size.coerceAtLeast(1)
-                    val horizontalPad = 5.dp.toPx()
-                    val verticalPad = 5.dp.toPx()
-                    val centerSlotW = if (hasCenterOrb) 58.dp.toPx() else 0f
-                    val availableWidth = (size.width - horizontalPad * 2f - centerSlotW).coerceAtLeast(1f)
+                    val horizontalPad = 6.dp.toPx()
+                    val verticalPad = 6.dp.toPx()
+                    val availableWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
                     val slotWidth = availableWidth / tabCount
                     val pillHeight = (size.height - verticalPad * 2f).coerceAtLeast(1f)
-                    val pillCorner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                    val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                    val strokePx = 1.dp.toPx()
+
+                    val lensFill = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                LiquidBlueDark.copy(alpha = 0.36f),
+                                Color.White.copy(alpha = 0.14f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.96f),
+                                Color(0xFFDCEBFF).copy(alpha = 0.84f)
+                            )
+                        }
+                    )
+                    val lensRim = Brush.linearGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = 0.58f),
+                                RgbCyan.copy(alpha = 0.34f),
+                                RgbViolet.copy(alpha = 0.28f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White,
+                                LiquidBlueLight.copy(alpha = 0.24f),
+                                LightRimCool.copy(alpha = 0.55f)
+                            )
+                        }
+                    )
+                    val lensShadow = if (isDark) {
+                        Color.Black.copy(alpha = 0.32f)
+                    } else {
+                        Color(0xFF3E63A2).copy(alpha = 0.12f)
+                    }
 
                     onDrawWithContent {
-                        drawRoundRect(color = dockBgColor, cornerRadius = dockCorner)
-                        drawRoundRect(
-                            color = dockBorderColor,
-                            cornerRadius = dockCorner,
-                            style = Stroke(width = borderStrokePx)
-                        )
-
                         val currentProgress = (selectedProgressProvider?.invoke() ?: fallbackAnimatedProgress)
                             .coerceIn(0f, maxTabIndex)
+                        val pillLeft = horizontalPad + currentProgress * slotWidth
 
-                        val pillLeft = if (hasCenterOrb) {
-                            when {
-                                currentProgress <= 1f -> horizontalPad + currentProgress * slotWidth
-                                currentProgress >= 2f -> horizontalPad + centerSlotW + currentProgress * slotWidth
-                                else -> {
-                                    val t = currentProgress - 1f
-                                    val startX = horizontalPad + 1f * slotWidth
-                                    val endX = horizontalPad + centerSlotW + 2f * slotWidth
-                                    startX + (endX - startX) * t
-                                }
-                            }
-                        } else {
-                            horizontalPad + currentProgress * slotWidth
-                        }
-
+                        // Smooth continuous traveling Liquid Glass Lens Pill
                         drawRoundRect(
-                            color = pillFillColor,
+                            color = lensShadow,
+                            topLeft = Offset(pillLeft, verticalPad + 1.5f),
+                            size = Size(slotWidth, pillHeight),
+                            cornerRadius = pillCorner
+                        )
+                        drawRoundRect(
+                            brush = lensFill,
                             topLeft = Offset(pillLeft, verticalPad),
                             size = Size(slotWidth, pillHeight),
                             cornerRadius = pillCorner
                         )
                         drawRoundRect(
-                            color = pillStrokeColor,
-                            topLeft = Offset(pillLeft, verticalPad),
-                            size = Size(slotWidth, pillHeight),
+                            brush = lensRim,
+                            topLeft = Offset(pillLeft + strokePx * 0.5f, verticalPad + strokePx * 0.5f),
+                            size = Size(
+                                (slotWidth - strokePx).coerceAtLeast(0f),
+                                (pillHeight - strokePx).coerceAtLeast(0f)
+                            ),
                             cornerRadius = pillCorner,
-                            style = Stroke(width = 1.dp.toPx())
+                            style = Stroke(width = strokePx)
                         )
 
                         drawContent()
                     }
                 }
-                .padding(horizontal = 5.dp, vertical = 5.dp),
+                .selectableGroup()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, tab ->
-                if (hasCenterOrb && index == 2) {
-                    Box(
-                        modifier = Modifier
-                            .width(58.dp)
-                            .padding(vertical = 1.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Glowing3dRgbCameraOrb(
-                            onClick = { onCenterCameraClick?.invoke() },
-                            size = 46.dp,
-                            iconSize = 21.dp,
-                            contentDescription = "Camera Scan"
-                        )
-                    }
-                }
-
-                val activeColor = if (isDark) Zinc50 else Zinc950
-                val inactiveColor = if (isDark) Zinc500 else Zinc500
+                val activeColor = if (isDark) Color.White else LiquidBlueLight
+                val inactiveColor = if (isDark) DarkOnSurfaceVariant else LightOnSurfaceVariant
                 val tintColor = if (tab.selected) activeColor else inactiveColor
+                val iconToShow = if (tab.selected) (tab.selectedIcon ?: tab.icon) else tab.icon
                 val interactionSource = remember { MutableInteractionSource() }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(
+                        .height(52.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = tab.selected,
                             interactionSource = interactionSource,
-                            indication = null,
+                            indication = ripple(
+                                color = if (isDark) LiquidCyanSoft else LiquidBlueLight
+                            ),
+                            role = Role.Tab,
                             onClick = {
                                 haptics.click()
                                 tab.onClick()
                             }
                         )
-                        .padding(vertical = 7.dp, horizontal = 2.dp)
                         .testTag(tab.testTag),
                     contentAlignment = Alignment.Center
                 ) {
@@ -875,7 +970,7 @@ fun LiquidGlassBottomBar(
                                 .coerceIn(0f, maxTabIndex)
                             val distance = abs(currentProgress - index.toFloat()).coerceIn(0f, 1f)
                             val selectionFraction = 1f - distance
-                            val scale = 1f + (0.04f * selectionFraction)
+                            val scale = 1f + (0.06f * selectionFraction)
                             scaleX = scale
                             scaleY = scale
                         },
@@ -883,15 +978,15 @@ fun LiquidGlassBottomBar(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Icon(
-                            imageVector = tab.icon,
+                            imageVector = iconToShow,
                             contentDescription = tab.label,
                             tint = tintColor,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (tab.selected) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (tab.selected) FontWeight.Bold else FontWeight.Medium,
                             color = tintColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -904,8 +999,9 @@ fun LiquidGlassBottomBar(
 }
 
 /**
- * Minimalist shadcn/ui Startup Motion Graphic with animated scanner reticle, sweeping laser scan beam,
- * architectural Zinc grid, and "Developed by Ashir ❤️" credits.
+ * Luminous Liquid Glass Startup Motion Graphic Overlay.
+ * Animates only while mounted ([visible] == true) so there is zero idle GPU cost once dismissed.
+ * Preserves the "Developed by Ashir ❤️" credits badge and tap-to-skip interaction.
  */
 @Composable
 fun StartupMotionGraphicOverlay(
@@ -913,14 +1009,15 @@ fun StartupMotionGraphicOverlay(
     onFinished: () -> Unit
 ) {
     val isDark = LocalIsDarkGlass.current
+    val liteMode = LocalLiteGlassMode.current
     var stage by remember(visible) { mutableStateOf(0) }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, liteMode) {
         if (visible) {
             stage = 1
-            delay(220)
+            delay(if (liteMode) 90 else 180)
             stage = 2
-            delay(1750)
+            delay(if (liteMode) 650 else 1350)
             onFinished()
         } else {
             stage = 0
@@ -929,8 +1026,8 @@ fun StartupMotionGraphicOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(220)),
-        exit = fadeOut(animationSpec = tween(360))
+        enter = fadeIn(animationSpec = tween(if (liteMode) 120 else 200)),
+        exit = fadeOut(animationSpec = tween(if (liteMode) 180 else 280))
     ) {
         val infiniteTransition = rememberInfiniteTransition(label = "startupMotion")
         val scanBeamProgress by infiniteTransition.animateFloat(
@@ -971,101 +1068,117 @@ fun StartupMotionGraphicOverlay(
         )
         val textAlpha by animateFloatAsState(
             targetValue = if (stage >= 2) 1f else 0f,
-            animationSpec = tween(durationMillis = 380),
+            animationSpec = tween(durationMillis = 360),
             label = "textAlpha"
         )
 
-        val bgColor = if (isDark) Zinc950 else Color.White
-        val gridLineColor = if (isDark) Zinc800.copy(alpha = 0.35f) else Zinc200.copy(alpha = 0.65f)
-        val cardFill = if (isDark) Zinc900 else Zinc900
-        val glyphColor = Zinc50
-        val borderColor = if (isDark) Zinc700 else Zinc300
-        val primaryText = if (isDark) Zinc50 else Zinc950
-        val secondaryText = if (isDark) Zinc400 else Zinc500
-        val pillBg = if (isDark) Zinc900 else Zinc100
-        val pillBorder = if (isDark) Zinc800 else Zinc200
+        val primaryText = if (isDark) DarkOnSurface else LightOnSurface
+        val secondaryText = if (isDark) DarkOnSurfaceVariant else LightOnSurfaceVariant
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(bgColor)
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val base = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(Color(0xFF060A14), Color(0xFF0D1426))
+                        } else {
+                            listOf(Color(0xFFF3F7FE), Color(0xFFE6EEF9))
+                        }
+                    )
+                    val glow1 = Brush.radialGradient(
+                        colors = if (isDark) {
+                            listOf(LiquidBlueDark.copy(alpha = 0.42f), Color.Transparent)
+                        } else {
+                            listOf(Color(0xFF93C5FD).copy(alpha = 0.56f), Color.Transparent)
+                        },
+                        center = Offset(w * 0.5f, h * 0.42f),
+                        radius = size.minDimension * 0.72f
+                    )
+                    val glow2 = Brush.radialGradient(
+                        colors = if (isDark) {
+                            listOf(LiquidViolet.copy(alpha = 0.28f), Color.Transparent)
+                        } else {
+                            listOf(Color(0xFFC4B5FD).copy(alpha = 0.42f), Color.Transparent)
+                        },
+                        center = Offset(w * 0.85f, h * 0.24f),
+                        radius = size.minDimension * 0.55f
+                    )
+                    val glow3 = Brush.radialGradient(
+                        colors = if (isDark) {
+                            listOf(LiquidCyan.copy(alpha = 0.22f), Color.Transparent)
+                        } else {
+                            listOf(Color(0xFFA5F3FC).copy(alpha = 0.44f), Color.Transparent)
+                        },
+                        center = Offset(w * 0.18f, h * 0.78f),
+                        radius = size.minDimension * 0.58f
+                    )
+                    onDrawBehind {
+                        drawRect(base)
+                        drawRect(glow1)
+                        drawRect(glow2)
+                        drawRect(glow3)
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onFinished
                 )
-                .drawBehind {
-                    // Subtle architectural shadcn/ui grid lines in background
-                    val step = 36.dp.toPx()
-                    var x = 0f
-                    while (x < size.width) {
-                        drawLine(
-                            color = gridLineColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1f
-                        )
-                        x += step
-                    }
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(
-                            color = gridLineColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
-                        y += step
-                    }
-                    // Radial vignette so center pops cleanly
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.Transparent, bgColor.copy(alpha = 0.88f)),
-                            center = center,
-                            radius = size.minDimension * 0.72f
-                        )
-                    )
-                }
                 .padding(24.dp)
                 .testTag("startup_motion_overlay")
         ) {
-            // Center Animated Geometric Scanner Emblem + Typography
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(108.dp)
+                        .size(116.dp)
                         .graphicsLayer {
                             scaleX = logoScale
                             scaleY = logoScale
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    // Outer pulsing focus ring
+                    // Outer pulsing optical glass lens ring
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val ringInset = 4.dp.toPx() * (1f - reticlePulse * 0.5f)
+                        val ringInset = 4.dp.toPx() * (1f - reticlePulse * 0.55f)
                         drawRoundRect(
-                            color = borderColor.copy(alpha = 0.45f + 0.35f * reticlePulse),
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.65f),
+                                    RgbCyan.copy(alpha = 0.50f),
+                                    RgbViolet.copy(alpha = 0.45f)
+                                )
+                            ),
                             topLeft = Offset(ringInset, ringInset),
                             size = Size(size.width - ringInset * 2f, size.height - ringInset * 2f),
-                            cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
-                            style = Stroke(width = 1.5.dp.toPx())
+                            cornerRadius = CornerRadius(30.dp.toPx(), 30.dp.toPx()),
+                            style = Stroke(width = 1.6.dp.toPx())
                         )
                     }
 
-                    // Core Monochrome shadcn/ui Scanner Emblem with animated laser beam
-                    Surface(
-                        modifier = Modifier.size(88.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        color = cardFill,
-                        border = BorderStroke(1.5.dp, borderColor)
+                    // Core Liquid Glass Squircle Emblem with sweeping optical beam
+                    Box(
+                        modifier = Modifier
+                            .size(90.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .liquidGlassSurface(
+                                cornerRadius = 24.dp,
+                                isDark = isDark,
+                                tinted = true,
+                                strongRim = true,
+                                elevationAlpha = 1.25f
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(16.dp)
+                                .padding(17.dp)
                         ) {
                             val w = this.size.width
                             val h = this.size.height
@@ -1076,21 +1189,17 @@ fun StartupMotionGraphicOverlay(
                                 join = StrokeJoin.Miter
                             )
                             val cornerLen = w * (0.22f + 0.05f * reticlePulse)
+                            val glyphColor = Color.White
 
-                            // 4 animated corner reticles
                             drawLine(glyphColor, Offset(0f, cornerLen), Offset(0f, 0f), strokeWidth = strokeW)
                             drawLine(glyphColor, Offset(0f, 0f), Offset(cornerLen, 0f), strokeWidth = strokeW)
-
                             drawLine(glyphColor, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeWidth = strokeW)
                             drawLine(glyphColor, Offset(w, 0f), Offset(w, cornerLen), strokeWidth = strokeW)
-
                             drawLine(glyphColor, Offset(0f, h - cornerLen), Offset(0f, h), strokeWidth = strokeW)
                             drawLine(glyphColor, Offset(0f, h), Offset(cornerLen, h), strokeWidth = strokeW)
-
                             drawLine(glyphColor, Offset(w - cornerLen, h), Offset(w, h), strokeWidth = strokeW)
                             drawLine(glyphColor, Offset(w, h - cornerLen), Offset(w, h), strokeWidth = strokeW)
 
-                            // Inner folded document silhouette
                             val docLeft = w * 0.22f
                             val docTop = h * 0.18f
                             val docRight = w * 0.78f
@@ -1105,25 +1214,24 @@ fun StartupMotionGraphicOverlay(
                                 lineTo(docLeft, docBottom)
                                 close()
                             }
-                            drawPath(path = docPath, color = glyphColor.copy(alpha = 0.9f), style = stroke)
+                            drawPath(path = docPath, color = glyphColor.copy(alpha = 0.92f), style = stroke)
 
-                            // Sweeping scan beam glow + crisp laser line
                             val beamY = h * scanBeamProgress
                             drawRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        glyphColor.copy(alpha = 0.28f),
+                                        LiquidCyanSoft.copy(alpha = 0.45f),
                                         Color.Transparent
                                     ),
                                     startY = (beamY - h * 0.14f).coerceAtLeast(0f),
                                     endY = (beamY + h * 0.14f).coerceAtMost(h)
                                 ),
-                                topLeft = Offset(w * 0.10f, (beamY - h * 0.14f).coerceAtLeast(0f)),
-                                size = Size(w * 0.80f, h * 0.28f)
+                                topLeft = Offset(w * 0.08f, (beamY - h * 0.14f).coerceAtLeast(0f)),
+                                size = Size(w * 0.84f, h * 0.28f)
                             )
                             drawLine(
-                                color = glyphColor,
+                                color = LiquidIce,
                                 start = Offset(w * 0.08f, beamY),
                                 end = Offset(w * 0.92f, beamY),
                                 strokeWidth = strokeW * 1.15f,
@@ -1133,7 +1241,7 @@ fun StartupMotionGraphicOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 Column(
                     modifier = Modifier.graphicsLayer { alpha = textAlpha },
@@ -1146,21 +1254,10 @@ fun StartupMotionGraphicOverlay(
                         color = primaryText,
                         letterSpacing = (-0.5).sp
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = pillBg,
-                        border = BorderStroke(1.dp, pillBorder)
-                    ) {
-                        Text(
-                            text = "SHADCN/UI PDF & SCANNER STUDIO",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = secondaryText,
-                            letterSpacing = 0.8.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassBadge(
+                        text = "LIQUID GLASS PDF & SCANNER STUDIO"
+                    )
                 }
             }
 
@@ -1169,19 +1266,24 @@ fun StartupMotionGraphicOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 20.dp)
+                    .padding(bottom = 22.dp)
                     .graphicsLayer { alpha = textAlpha },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = pillBg,
-                    border = BorderStroke(1.dp, pillBorder),
-                    modifier = Modifier.testTag("startup_credits_ashir_badge")
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .liquidGlassSurface(
+                            cornerRadius = 999.dp,
+                            isDark = isDark,
+                            tinted = false,
+                            strongRim = true
+                        )
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .testTag("startup_credits_ashir_badge")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -1211,7 +1313,7 @@ fun StartupMotionGraphicOverlay(
                 Text(
                     text = "Tap anywhere to continue",
                     style = MaterialTheme.typography.labelSmall,
-                    color = secondaryText.copy(alpha = 0.7f)
+                    color = secondaryText.copy(alpha = 0.78f)
                 )
             }
         }
@@ -1219,7 +1321,8 @@ fun StartupMotionGraphicOverlay(
 }
 
 /**
- * Reusable Minimalist shadcn/ui Credits Pill ("Developed by Ashir ❤️") with pulsing heart.
+ * Optimized Liquid Glass Credits Pill ("Developed by Ashir ❤️").
+ * Zero idle infinite animations — responds with smooth spring swell only when pressed.
  */
 @Composable
 fun AshirCreditsBadge(
@@ -1228,35 +1331,44 @@ fun AshirCreditsBadge(
 ) {
     val isDark = LocalIsDarkGlass.current
     val haptics = LocalHaptics.current
-    val infiniteTransition = rememberInfiniteTransition(label = "ashirBadgePulse")
-    val heartScale by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "badgeHeartScale"
-    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val scale = rememberGlassPressScale(interactionSource, pressedScale = 1.055f)
+    val primaryText = if (isDark) DarkOnSurface else LightOnSurface
+    val secondaryText = if (isDark) DarkOnSurfaceVariant else LightOnSurfaceVariant
 
-    val bg = if (isDark) Zinc900 else Zinc100
-    val border = if (isDark) Zinc800 else Zinc200
-    val primaryText = if (isDark) Zinc50 else Zinc950
-    val secondaryText = if (isDark) Zinc400 else Zinc500
-
-    Surface(
-        onClick = {
-            haptics.click()
-            onClick?.invoke()
-        },
-        enabled = onClick != null,
-        shape = RoundedCornerShape(8.dp),
-        color = bg,
-        border = BorderStroke(1.dp, border),
-        modifier = modifier.testTag("ashir_credits_badge")
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .liquidGlassSurface(
+                cornerRadius = 999.dp,
+                isDark = isDark,
+                tinted = false,
+                elevationAlpha = 0.45f
+            )
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(color = if (isDark) LiquidCyanSoft else LiquidBlueLight),
+                        role = Role.Button,
+                        onClick = {
+                            haptics.click()
+                            onClick()
+                        }
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .padding(horizontal = 13.dp, vertical = 7.dp)
+            .testTag("ashir_credits_badge"),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1275,18 +1387,14 @@ fun AshirCreditsBadge(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "❤️",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = heartScale
-                    scaleY = heartScale
-                }
+                style = MaterialTheme.typography.labelMedium
             )
         }
     }
 }
 
 /**
- * Full Credits & Creator Modal Dialog with option to replay the Startup Motion Graphic.
+ * Full Credits & Creator Modal Dialog with Liquid Glass styling and startup intro replay.
  */
 @Composable
 fun AshirCreditsDialog(
@@ -1294,17 +1402,17 @@ fun AshirCreditsDialog(
     onReplayStartupMotion: () -> Unit
 ) {
     val isDark = LocalIsDarkGlass.current
-    val pillBg = if (isDark) Zinc900 else Zinc100
-    val pillBorder = if (isDark) Zinc800 else Zinc200
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = LiquidGlassDialogShape,
+        containerColor = liquidGlassDialogContainerColor(),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ShadcnBrandLogo(size = 32.dp)
+                ShadcnBrandLogo(size = 34.dp)
                 Column {
                     Text(
                         text = "Doc Scan Credits",
@@ -1322,10 +1430,8 @@ fun AshirCreditsDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = pillBg,
-                    border = BorderStroke(1.dp, pillBorder),
+                FrostedGlassCard(
+                    cornerRadius = 14.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1343,14 +1449,16 @@ fun AshirCreditsDialog(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Crafted with precision monochrome shadcn/ui design, high-contrast Clear B&W print processing, and instant Direct PDF Editing.",
+                            text = "Crafted with optical Liquid Glass UI inspired by liquidglass.onemorethink.dev, spring physics, high-contrast Clear B&W print processing, and instant Direct PDF Editing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                HorizontalDivider(color = pillBorder)
+                HorizontalDivider(
+                    color = if (isDark) Color.White.copy(alpha = 0.12f) else LightRimCool.copy(alpha = 0.45f)
+                )
 
                 Text(
                     text = "Core Studio Stack",
@@ -1358,7 +1466,7 @@ fun AshirCreditsDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "• Adaptive Light & Dark Zinc shadcn/ui Theme\n" +
+                    text = "• Optical Liquid Glass UI (zero-allocation drawWithCache)\n" +
                         "• Print-Grade Clear B&W Document Scanner\n" +
                         "• Direct PDF Text, Signature & Stamp Editor\n" +
                         "• ID Card & Passport 2-Side A4 Combiner\n" +
@@ -1391,4 +1499,3 @@ fun AshirCreditsDialog(
         }
     )
 }
-

@@ -48,15 +48,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.Approval
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -70,6 +73,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -127,7 +131,10 @@ import com.example.domain.model.OcrBlockItem
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassScreenBackground
+import com.example.ui.theme.LiquidGlassDialogShape
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.liquidGlassDialogContainerColor
+import com.example.ui.theme.liquidGlassTextFieldColors
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.example.utils.ImageProcessor
 import com.example.utils.LocalHaptics
@@ -149,7 +156,11 @@ enum class DirectEditorToolMode(val label: String) {
     TAP_TEXT_REPLACE("Edit Text"),
     PAN_AND_ZOOM("Pan / Zoom"),
     ADD_TEXT_OR_COMMENT("+ Text"),
+    STICKY_NOTE("Note"),
+    IMAGE_STAMP("Stamp"),
+    EYEDROPPER("Pick Color"),
     WHITEOUT_ERASER("Erase"),
+    REDACT("Redact"),
     HIGHLIGHTER("Highlight"),
     INK_PEN("Pen")
 }
@@ -207,6 +218,38 @@ data class DirectBrushStroke(
     val isHighlighter: Boolean = false
 )
 
+data class DirectStickyNoteItem(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val normX: Float,
+    val normY: Float,
+    val colorArgb: Int = AndroidColor.rgb(254, 240, 138)
+)
+
+data class DirectImageStampItem(
+    val id: String = UUID.randomUUID().toString(),
+    val bitmap: Bitmap,
+    val normX: Float,
+    val normY: Float,
+    val widthNorm: Float = 0.24f
+)
+
+data class DirectRedactionRect(
+    val id: String = UUID.randomUUID().toString(),
+    val leftNorm: Float,
+    val topNorm: Float,
+    val rightNorm: Float,
+    val bottomNorm: Float
+)
+
+private data class DirectEditorSnapshot(
+    val textPatches: List<DirectTextPatchItem>,
+    val brushStrokes: List<DirectBrushStroke>,
+    val stickyNotes: List<DirectStickyNoteItem>,
+    val imageStamps: List<DirectImageStampItem>,
+    val redactionRects: List<DirectRedactionRect>
+)
+
 @Composable
 fun DirectPdfEditorScreen(
     documentId: String,
@@ -238,12 +281,146 @@ fun DirectPdfEditorScreen(
     var pageBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isScanningTextBlocks by remember { mutableStateOf(false) }
 
-    // Unified list of all PDF text lines/fields on the active page (both detected in-place lines and newly added text/comments)
+    // Unified list of all PDF text lines/fields, strokes, sticky notes, image stamps, and redactions on the active page
     val textPatches = remember { mutableStateListOf<DirectTextPatchItem>() }
     val brushStrokes = remember { mutableStateListOf<DirectBrushStroke>() }
+    val stickyNotes = remember { mutableStateListOf<DirectStickyNoteItem>() }
+    val imageStamps = remember { mutableStateListOf<DirectImageStampItem>() }
+    val redactionRects = remember { mutableStateListOf<DirectRedactionRect>() }
     val currentDragPoints = remember { mutableStateListOf<Offset>() }
+    var draftRedactStart by remember { mutableStateOf<Offset?>(null) }
+    var draftRedactEnd by remember { mutableStateOf<Offset?>(null) }
+    var vaultSignatures by remember { mutableStateOf<List<Pair<com.example.utils.SavedSignatureItem, Bitmap>>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        val items = com.example.utils.SignatureVaultManager.listSignatures(context)
+        vaultSignatures = items.mapNotNull { item ->
+            com.example.utils.SignatureVaultManager.loadBitmap(item.file)?.let { item to it }
+        }
+    }
+
+    fun makeQuickStampBitmap(text: String, bgArgb: Int = AndroidColor.TRANSPARENT, fgArgb: Int): Bitmap {
+        val isSymbol = text.length <= 2
+        val w = if (isSymbol) 160 else 360
+        val h = if (isSymbol) 160 else 96
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = AndroidCanvas(bmp)
+        if (bgArgb != AndroidColor.TRANSPARENT) {
+            val bgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { color = bgArgb }
+            c.drawRoundRect(RectF(6f, 6f, w - 6f, h - 6f), 16f, 16f, bgPaint)
+        }
+        val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = fgArgb
+            textSize = if (isSymbol) 128f else 48f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = AndroidPaint.Align.CENTER
+        }
+        val fm = paint.fontMetrics
+        val baseline = h / 2f - (fm.ascent + fm.descent) / 2f
+        c.drawText(text, w / 2f, baseline, paint)
+        return bmp
+    }
+
+    // Real Undo / Redo snapshot history stacks
+    val undoStack = remember { mutableStateListOf<DirectEditorSnapshot>() }
+    val redoStack = remember { mutableStateListOf<DirectEditorSnapshot>() }
+
+    fun pushUndoSnapshot() {
+        undoStack.add(
+            DirectEditorSnapshot(
+                textPatches = textPatches.toList(),
+                brushStrokes = brushStrokes.toList(),
+                stickyNotes = stickyNotes.toList(),
+                imageStamps = imageStamps.toList(),
+                redactionRects = redactionRects.toList()
+            )
+        )
+        if (undoStack.size > 30) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    fun restoreSnapshot(snap: DirectEditorSnapshot) {
+        textPatches.clear()
+        textPatches.addAll(snap.textPatches)
+        brushStrokes.clear()
+        brushStrokes.addAll(snap.brushStrokes)
+        stickyNotes.clear()
+        stickyNotes.addAll(snap.stickyNotes)
+        imageStamps.clear()
+        imageStamps.addAll(snap.imageStamps)
+        redactionRects.clear()
+        redactionRects.addAll(snap.redactionRects)
+    }
+
+    fun performUndo() {
+        if (undoStack.isEmpty()) return
+        redoStack.add(
+            DirectEditorSnapshot(
+                textPatches = textPatches.toList(),
+                brushStrokes = brushStrokes.toList(),
+                stickyNotes = stickyNotes.toList(),
+                imageStamps = imageStamps.toList(),
+                redactionRects = redactionRects.toList()
+            )
+        )
+        restoreSnapshot(undoStack.removeAt(undoStack.lastIndex))
+        haptics.tick()
+    }
+
+    fun performRedo() {
+        if (redoStack.isEmpty()) return
+        undoStack.add(
+            DirectEditorSnapshot(
+                textPatches = textPatches.toList(),
+                brushStrokes = brushStrokes.toList(),
+                stickyNotes = stickyNotes.toList(),
+                imageStamps = imageStamps.toList(),
+                redactionRects = redactionRects.toList()
+            )
+        )
+        restoreSnapshot(redoStack.removeAt(redoStack.lastIndex))
+        haptics.tick()
+    }
+
+    fun runSmartAutoRedact() {
+        val sensitivePatterns = listOf(
+            Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), // email
+            Regex("\\b\\d{3}[-\\s]?\\d{2}[-\\s]?\\d{4}\\b"), // SSN / ID
+            Regex("\\b(?:\\d[ -]*?){13,16}\\b"), // Card / account
+            Regex("(?:\\+?\\d{1,3}[\\s\\-]?)?(?:\\(\\d{2,4}\\)|\\d{2,4})[\\s\\-]?\\d{3,4}[\\s\\-]?\\d{4}\\b"), // Phone
+            Regex("(?i)\\b(?:iban|ssn|pin|cvv|pass(?:word)?|acct|account)\\b[:\\s#-]*\\S*") // Sensitive labeled fields
+        )
+        val newRects = mutableListOf<DirectRedactionRect>()
+        textPatches.forEach { patch ->
+            val matched = sensitivePatterns.any { it.containsMatchIn(patch.text) }
+            if (matched) {
+                val rect = DirectRedactionRect(
+                    leftNorm = (patch.normX - 0.004f).coerceIn(0f, 1f),
+                    topNorm = (patch.normY - 0.003f).coerceIn(0f, 1f),
+                    rightNorm = (patch.origRightNorm + 0.006f).coerceIn(0f, 1f),
+                    bottomNorm = (patch.origBottomNorm + 0.004f).coerceIn(0f, 1f)
+                )
+                val alreadyCovered = redactionRects.any {
+                    abs(it.leftNorm - rect.leftNorm) < 0.01f &&
+                        abs(it.topNorm - rect.topNorm) < 0.01f &&
+                        abs(it.rightNorm - rect.rightNorm) < 0.01f
+                }
+                if (!alreadyCovered) newRects.add(rect)
+            }
+        }
+        if (newRects.isNotEmpty()) {
+            pushUndoSnapshot()
+            redactionRects.addAll(newRects)
+            haptics.tick()
+            viewModel.showStatus("Auto-redacted ${newRects.size} sensitive field(s). Save to bake permanently.")
+        } else {
+            viewModel.showStatus("No unredacted emails, phones, IDs, or cards detected on this page.")
+        }
+    }
 
     var selectedPatchId by remember { mutableStateOf<String?>(null) }
+    var selectedStampId by remember { mutableStateOf<String?>(null) }
+    var editingStickyNote by remember { mutableStateOf<DirectStickyNoteItem?>(null) }
     var activeTool by remember { mutableStateOf(DirectEditorToolMode.TAP_TEXT_REPLACE) }
     var studioViewMode by remember { mutableStateOf(PdfStudioViewMode.VISUAL_CANVAS) }
     var showTextBoxesOutline by remember { mutableStateOf(true) }
@@ -289,6 +466,30 @@ fun DirectPdfEditorScreen(
     // Optional full modal dialog for detailed editing
     var editingPatchDialogItem by remember { mutableStateOf<DirectTextPatchItem?>(null) }
     var showFindAndReplaceListSheet by remember { mutableStateOf(false) }
+
+    // Zero-permission Photo Picker for movable Image Stamps (logos, seals, signatures)
+    val imageStampPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val bmp = ImageProcessor.loadBitmapFromUri(context, uri, maxDim = 900)
+                if (bmp != null) {
+                    pushUndoSnapshot()
+                    val stamp = DirectImageStampItem(
+                        bitmap = bmp,
+                        normX = 0.38f,
+                        normY = 0.38f,
+                        widthNorm = 0.24f
+                    )
+                    imageStamps.add(stamp)
+                    selectedStampId = stamp.id
+                    activeTool = DirectEditorToolMode.IMAGE_STAMP
+                    viewModel.showStatus("Stamp added — drag to move, use +/- to resize")
+                }
+            }
+        }
+    }
 
     // Pickers to open another PDF or Picture in the PDF Studio
     val pickPdfLauncher = rememberLauncherForActivityResult(
@@ -433,6 +634,7 @@ fun DirectPdfEditorScreen(
             isModified = true,
             isExistingPdfBlock = false
         )
+        pushUndoSnapshot()
         textPatches.add(newItem)
         selectedPatchId = newItem.id
     }
@@ -468,11 +670,20 @@ fun DirectPdfEditorScreen(
         val renderedBmp = renderDirectEditedPageBitmap(
             sourceBitmap = baseBmp,
             brushStrokes = brushStrokes,
-            textPatches = textPatches
+            textPatches = textPatches,
+            stickyNotes = stickyNotes,
+            imageStamps = imageStamps,
+            redactionRects = redactionRects
         )
         val (updatedBlocks, updatedOcr) = buildUpdatedBlocksAndOcrText(renderedBmp)
         pageBitmap = renderedBmp
         brushStrokes.clear()
+        stickyNotes.clear()
+        imageStamps.clear()
+        redactionRects.clear()
+        undoStack.clear()
+        redoStack.clear()
+        selectedStampId = null
 
         // Re-baseline all elements to the newly saved bitmap so further edits continue seamlessly
         val rebaselined = updatedBlocks.map { block ->
@@ -506,7 +717,7 @@ fun DirectPdfEditorScreen(
     }
 
     val selectedPatch = textPatches.firstOrNull { it.id == selectedPatchId }
-    val modifiedCount = textPatches.count { it.isModified } + brushStrokes.size
+    val modifiedCount = textPatches.count { it.isModified } + brushStrokes.size + stickyNotes.size + imageStamps.size
 
     GlassScreenBackground {
         Column(
@@ -780,7 +991,10 @@ fun DirectPdfEditorScreen(
                                 val renderedBmp = renderDirectEditedPageBitmap(
                                     sourceBitmap = baseBmp,
                                     brushStrokes = brushStrokes,
-                                    textPatches = textPatches
+                                    textPatches = textPatches,
+                                    stickyNotes = stickyNotes,
+                                    imageStamps = imageStamps,
+                                    redactionRects = redactionRects
                                 )
                                 ShareExportHelper.shareBitmapAsJpg(
                                     context = context,
@@ -1202,6 +1416,125 @@ fun DirectPdfEditorScreen(
                                                 }
                                             }
 
+                                            DirectEditorToolMode.STICKY_NOTE -> {
+                                                detectTapGestures { tapOffset ->
+                                                    val normX = (tapOffset.x / size.width.toFloat()).coerceIn(0.03f, 0.72f)
+                                                    val normY = (tapOffset.y / size.height.toFloat()).coerceIn(0.03f, 0.85f)
+                                                    val hitNote = stickyNotes.lastOrNull { note ->
+                                                        normX in (note.normX - 0.04f)..(note.normX + 0.25f) &&
+                                                            normY in (note.normY - 0.04f)..(note.normY + 0.14f)
+                                                    }
+                                                    haptics.click()
+                                                    if (hitNote != null) {
+                                                        editingStickyNote = hitNote
+                                                    } else {
+                                                        editingStickyNote = DirectStickyNoteItem(
+                                                            text = "Review this section",
+                                                            normX = normX,
+                                                            normY = normY
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            DirectEditorToolMode.IMAGE_STAMP -> {
+                                                detectDragGestures(
+                                                    onDragStart = { start ->
+                                                        val nx = (start.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                        val ny = (start.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                        val hit = imageStamps.lastOrNull { st ->
+                                                            val aspect = st.bitmap.height.toFloat() / st.bitmap.width.coerceAtLeast(1)
+                                                            val hNorm = st.widthNorm * aspect * (size.width.toFloat() / size.height.toFloat().coerceAtLeast(1f))
+                                                            nx in st.normX..(st.normX + st.widthNorm) && ny in st.normY..(st.normY + hNorm)
+                                                        }
+                                                        if (hit != null) {
+                                                            pushUndoSnapshot()
+                                                            selectedStampId = hit.id
+                                                        }
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        val sid = selectedStampId ?: imageStamps.lastOrNull()?.id ?: return@detectDragGestures
+                                                        val idx = imageStamps.indexOfFirst { it.id == sid }
+                                                        if (idx != -1) {
+                                                            val cur = imageStamps[idx]
+                                                            imageStamps[idx] = cur.copy(
+                                                                normX = (cur.normX + dragAmount.x / size.width.toFloat()).coerceIn(0.01f, 0.90f),
+                                                                normY = (cur.normY + dragAmount.y / size.height.toFloat()).coerceIn(0.01f, 0.90f)
+                                                            )
+                                                        }
+                                                    }
+                                                )
+                                            }
+
+                                            DirectEditorToolMode.EYEDROPPER -> {
+                                                detectTapGestures { tapOffset ->
+                                                    val normX = (tapOffset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                                    val normY = (tapOffset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                    val pxX = (normX * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+                                                    val pxY = (normY * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+                                                    val sampled = bmp.getPixel(pxX, pxY)
+                                                    val rgb = AndroidColor.rgb(
+                                                        AndroidColor.red(sampled),
+                                                        AndroidColor.green(sampled),
+                                                        AndroidColor.blue(sampled)
+                                                    )
+                                                    activeInkColorArgb = rgb
+                                                    val selIdx = textPatches.indexOfFirst { it.id == selectedPatchId }
+                                                    if (selIdx != -1) {
+                                                        pushUndoSnapshot()
+                                                        textPatches[selIdx] = textPatches[selIdx].copy(
+                                                            textColorArgb = rgb,
+                                                            isModified = true
+                                                        )
+                                                    }
+                                                    haptics.tick()
+                                                    val hex = String.format("#%06X", 0xFFFFFF and rgb)
+                                                    viewModel.showStatus("Picked color $hex")
+                                                }
+                                            }
+
+                                            DirectEditorToolMode.REDACT -> {
+                                                detectDragGestures(
+                                                    onDragStart = { start ->
+                                                        val norm = Offset(
+                                                            (start.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                            (start.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                        )
+                                                        draftRedactStart = norm
+                                                        draftRedactEnd = norm
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        draftRedactEnd = Offset(
+                                                            (change.position.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                            (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                        )
+                                                    },
+                                                    onDragEnd = {
+                                                        val s = draftRedactStart
+                                                        val e = draftRedactEnd
+                                                        draftRedactStart = null
+                                                        draftRedactEnd = null
+                                                        if (s != null && e != null) {
+                                                            val l = min(s.x, e.x)
+                                                            val t = min(s.y, e.y)
+                                                            val r = max(s.x, e.x)
+                                                            val b = max(s.y, e.y)
+                                                            if (r - l > 0.015f && b - t > 0.008f) {
+                                                                pushUndoSnapshot()
+                                                                redactionRects.add(DirectRedactionRect(leftNorm = l, topNorm = t, rightNorm = r, bottomNorm = b))
+                                                                haptics.tick()
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        draftRedactStart = null
+                                                        draftRedactEnd = null
+                                                    }
+                                                )
+                                            }
+
                                             DirectEditorToolMode.WHITEOUT_ERASER,
                                             DirectEditorToolMode.HIGHLIGHTER,
                                             DirectEditorToolMode.INK_PEN -> {
@@ -1226,6 +1559,7 @@ fun DirectPdfEditorScreen(
                                                     },
                                                     onDragEnd = {
                                                         if (currentDragPoints.isNotEmpty()) {
+                                                            pushUndoSnapshot()
                                                             val strokeColor = when (activeTool) {
                                                                 DirectEditorToolMode.WHITEOUT_ERASER -> paperWhiteoutColor
                                                                 DirectEditorToolMode.HIGHLIGHTER -> activeHighlightColorArgb
@@ -1255,14 +1589,38 @@ fun DirectPdfEditorScreen(
                                 val cw = size.width
                                 val ch = size.height
 
-                                // A. Render all modified in-place PDF text elements and brush strokes directly onto nativeCanvas
+                                // A. Render all modified in-place PDF text elements, brush strokes, sticky notes, image stamps, and redactions
                                 drawEditedElementsAndStrokesOnCanvas(
                                     nativeCanvas = drawContext.canvas.nativeCanvas,
                                     canvasWidth = cw,
                                     canvasHeight = ch,
                                     brushStrokes = brushStrokes,
-                                    textPatches = textPatches
+                                    textPatches = textPatches,
+                                    stickyNotes = stickyNotes,
+                                    imageStamps = imageStamps,
+                                    redactionRects = redactionRects
                                 )
+
+                                // A2. Live redaction rectangle preview while dragging
+                                val rs = draftRedactStart
+                                val re = draftRedactEnd
+                                if (rs != null && re != null) {
+                                    val l = min(rs.x, re.x) * cw
+                                    val t = min(rs.y, re.y) * ch
+                                    val w = abs(re.x - rs.x) * cw
+                                    val h = abs(re.y - rs.y) * ch
+                                    drawRect(
+                                        color = Color.Black.copy(alpha = 0.85f),
+                                        topLeft = Offset(l, t),
+                                        size = Size(w, h)
+                                    )
+                                    drawRect(
+                                        color = Color(0xFFEF4444),
+                                        topLeft = Offset(l, t),
+                                        size = Size(w, h),
+                                        style = Stroke(width = 2.dp.toPx())
+                                    )
+                                }
 
                                 // B. Draw live active brush stroke
                                 if (currentDragPoints.size > 1) {
@@ -1453,14 +1811,13 @@ fun DirectPdfEditorScreen(
                                 }
 
                                 IconButton(
-                                    onClick = { selectedPatchId = null },
-                                    modifier = Modifier.size(34.dp)
+                                    onClick = { selectedPatchId = null }
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = "Done editing line")
                                 }
                             }
 
-                            // Font Style, Bold, Size +/- & Ink Color Strip
+                            // Font Style, Auto-Match, Bold, Size +/- & Ink Color Strip
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1468,6 +1825,30 @@ fun DirectPdfEditorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                AssistChip(
+                                    onClick = {
+                                        val bmpNow = pageBitmap
+                                        if (bmpNow != null) {
+                                            val matched = detectFontStyleForPatch(bmpNow, activePatch)
+                                            val idx = textPatches.indexOfFirst { it.id == activePatch.id }
+                                            if (idx != -1) {
+                                                pushUndoSnapshot()
+                                                textPatches[idx] = activePatch.copy(
+                                                    fontStyle = matched,
+                                                    isModified = true
+                                                )
+                                            }
+                                            haptics.tick()
+                                            viewModel.showStatus("Matched font style: ${matched.label}")
+                                        }
+                                    },
+                                    label = { Text("Auto-Match", maxLines = 1, softWrap = false) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    modifier = Modifier.testTag("direct_font_auto_match_chip")
+                                )
+
                                 // Font Style pills (Sans, Serif, Mono)
                                 DirectFontStyle.entries.forEach { fStyle ->
                                     FilterChip(
@@ -1475,6 +1856,7 @@ fun DirectPdfEditorScreen(
                                         onClick = {
                                             val idx = textPatches.indexOfFirst { it.id == activePatch.id }
                                             if (idx != -1) {
+                                                pushUndoSnapshot()
                                                 textPatches[idx] = activePatch.copy(
                                                     fontStyle = fStyle,
                                                     isModified = true
@@ -1626,7 +2008,11 @@ fun DirectPdfEditorScreen(
                                         DirectEditorToolMode.TAP_TEXT_REPLACE -> Icons.Default.FindReplace
                                         DirectEditorToolMode.PAN_AND_ZOOM -> Icons.Default.PanTool
                                         DirectEditorToolMode.ADD_TEXT_OR_COMMENT -> Icons.Default.EditNote
+                                        DirectEditorToolMode.STICKY_NOTE -> Icons.Default.StickyNote2
+                                        DirectEditorToolMode.IMAGE_STAMP -> Icons.Default.Approval
+                                        DirectEditorToolMode.EYEDROPPER -> Icons.Default.Colorize
                                         DirectEditorToolMode.WHITEOUT_ERASER -> Icons.Default.CleaningServices
+                                        DirectEditorToolMode.REDACT -> Icons.Default.VisibilityOff
                                         DirectEditorToolMode.HIGHLIGHTER -> Icons.Default.AutoFixHigh
                                         DirectEditorToolMode.INK_PEN -> Icons.Default.Brush
                                     }
@@ -1636,32 +2022,223 @@ fun DirectPdfEditorScreen(
                             )
                         }
 
-                        if (brushStrokes.isNotEmpty() || textPatches.any { it.isModified }) {
-                            IconButton(
-                                onClick = {
-                                    if (brushStrokes.isNotEmpty()) {
-                                        brushStrokes.removeAt(brushStrokes.lastIndex)
-                                    } else {
-                                        val lastModIdx = textPatches.indexOfLast { it.isModified }
-                                        if (lastModIdx != -1) {
-                                            val item = textPatches[lastModIdx]
-                                            if (item.isExistingPdfBlock) {
-                                                textPatches[lastModIdx] = item.copy(
-                                                    text = item.originalReplacedText,
-                                                    normX = item.origLeftNorm,
-                                                    normY = item.origTopNorm,
-                                                    isModified = false
-                                                )
-                                            } else {
-                                                textPatches.removeAt(lastModIdx)
-                                            }
+                        IconButton(
+                            onClick = { performUndo() },
+                            enabled = undoStack.isNotEmpty(),
+                            modifier = Modifier.testTag("direct_editor_undo_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = { performRedo() },
+                            enabled = redoStack.isNotEmpty(),
+                            modifier = Modifier.testTag("direct_editor_redo_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    // Contextual control strip for Image Stamp, Sticky Note, or Color Eyedropper
+                    if (activeTool == DirectEditorToolMode.IMAGE_STAMP) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AssistChip(
+                                    onClick = {
+                                        imageStampPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    label = { Text("Image") },
+                                    leadingIcon = { Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                    modifier = Modifier.testTag("direct_pick_stamp_button")
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        pushUndoSnapshot()
+                                        val stamp = DirectImageStampItem(
+                                            bitmap = makeQuickStampBitmap("✓", fgArgb = AndroidColor.rgb(16, 185, 129)),
+                                            normX = 0.42f,
+                                            normY = 0.42f,
+                                            widthNorm = 0.08f
+                                        )
+                                        imageStamps.add(stamp)
+                                        selectedStampId = stamp.id
+                                        haptics.tick()
+                                    },
+                                    label = { Text("✓ Check") },
+                                    modifier = Modifier.testTag("direct_stamp_check_chip")
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        pushUndoSnapshot()
+                                        val stamp = DirectImageStampItem(
+                                            bitmap = makeQuickStampBitmap("✕", fgArgb = AndroidColor.rgb(220, 38, 38)),
+                                            normX = 0.42f,
+                                            normY = 0.42f,
+                                            widthNorm = 0.08f
+                                        )
+                                        imageStamps.add(stamp)
+                                        selectedStampId = stamp.id
+                                        haptics.tick()
+                                    },
+                                    label = { Text("✕ Cross") },
+                                    modifier = Modifier.testTag("direct_stamp_cross_chip")
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        val today = java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault()).format(java.util.Date())
+                                        pushUndoSnapshot()
+                                        val stamp = DirectImageStampItem(
+                                            bitmap = makeQuickStampBitmap(
+                                                today,
+                                                bgArgb = AndroidColor.rgb(239, 246, 255),
+                                                fgArgb = AndroidColor.rgb(15, 23, 42)
+                                            ),
+                                            normX = 0.35f,
+                                            normY = 0.42f,
+                                            widthNorm = 0.24f
+                                        )
+                                        imageStamps.add(stamp)
+                                        selectedStampId = stamp.id
+                                        haptics.tick()
+                                    },
+                                    label = { Text("Today Date") },
+                                    modifier = Modifier.testTag("direct_stamp_date_chip")
+                                )
+                                val activeStampIdx = imageStamps.indexOfFirst { it.id == selectedStampId }
+                                    .takeIf { it != -1 } ?: imageStamps.lastIndex
+                                if (activeStampIdx >= 0) {
+                                    IconButton(
+                                        onClick = {
+                                            val cur = imageStamps[activeStampIdx]
+                                            imageStamps[activeStampIdx] = cur.copy(widthNorm = (cur.widthNorm - 0.04f).coerceAtLeast(0.06f))
+                                        }
+                                    ) { Icon(Icons.Default.Remove, contentDescription = "Shrink Stamp") }
+                                    IconButton(
+                                        onClick = {
+                                            val cur = imageStamps[activeStampIdx]
+                                            imageStamps[activeStampIdx] = cur.copy(widthNorm = (cur.widthNorm + 0.04f).coerceAtMost(0.65f))
+                                        }
+                                    ) { Icon(Icons.Default.Add, contentDescription = "Enlarge Stamp") }
+                                    IconButton(
+                                        onClick = {
+                                            pushUndoSnapshot()
+                                            imageStamps.removeAt(activeStampIdx)
+                                            selectedStampId = imageStamps.lastOrNull()?.id
+                                        }
+                                    ) { Icon(Icons.Default.Delete, contentDescription = "Remove Stamp", tint = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                            if (vaultSignatures.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Saved:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    vaultSignatures.forEach { (item, sigBmp) ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.White,
+                                            modifier = Modifier
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    pushUndoSnapshot()
+                                                    val stamp = DirectImageStampItem(
+                                                        bitmap = sigBmp,
+                                                        normX = 0.52f,
+                                                        normY = 0.72f,
+                                                        widthNorm = 0.28f
+                                                    )
+                                                    imageStamps.add(stamp)
+                                                    selectedStampId = stamp.id
+                                                    haptics.tick()
+                                                }
+                                        ) {
+                                            Image(
+                                                bitmap = sigBmp.asImageBitmap(),
+                                                contentDescription = item.label,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(64.dp, 28.dp).padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(18.dp))
+                                }
                             }
+                        }
+                    } else if (activeTool == DirectEditorToolMode.STICKY_NOTE) {
+                        Text(
+                            text = "Tap anywhere on the page to place or edit a sticky note annotation.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (activeTool == DirectEditorToolMode.REDACT) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AssistChip(
+                                onClick = { runSmartAutoRedact() },
+                                label = { Text("Smart Auto-Redact", fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.VisibilityOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("direct_smart_auto_redact_chip")
+                            )
+                            if (redactionRects.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        pushUndoSnapshot()
+                                        redactionRects.clear()
+                                    }
+                                ) {
+                                    Text("Clear (${redactionRects.size})")
+                                }
+                            } else {
+                                Text(
+                                    text = "Drag over text to blackout permanently.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    } else if (activeTool == DirectEditorToolMode.EYEDROPPER) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(activeInkColorArgb))
+                                    .border(1.5.dp, Color.White, CircleShape)
+                            )
+                            Text(
+                                text = "Tap any pixel on the PDF to copy its exact color (${String.format("#%06X", 0xFFFFFF and activeInkColorArgb)}).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -1731,6 +2308,7 @@ fun DirectPdfEditorScreen(
             onDismiss = { editingPatchDialogItem = null },
             onConfirm = { updatedPatch ->
                 editingPatchDialogItem = null
+                pushUndoSnapshot()
                 val existingIdx = textPatches.indexOfFirst { it.id == updatedPatch.id }
                 if (existingIdx != -1) {
                     textPatches[existingIdx] = updatedPatch.copy(isModified = true)
@@ -1742,10 +2320,80 @@ fun DirectPdfEditorScreen(
         )
     }
 
+    // Dialog: Add / Edit / Delete Sticky Note Annotation
+    editingStickyNote?.let { draftNote ->
+        var noteText by remember(draftNote.id) { mutableStateOf(draftNote.text) }
+        var noteColor by remember(draftNote.id) { mutableIntStateOf(draftNote.colorArgb) }
+        val noteColors = listOf(
+            AndroidColor.rgb(254, 240, 138),
+            AndroidColor.rgb(187, 247, 208),
+            AndroidColor.rgb(186, 230, 253),
+            AndroidColor.rgb(254, 202, 202)
+        )
+        AlertDialog(
+            onDismissRequest = { editingStickyNote = null },
+            shape = LiquidGlassDialogShape,
+            containerColor = liquidGlassDialogContainerColor(),
+            title = { Text("Sticky Note Annotation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        label = { Text("Note Text") },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = liquidGlassTextFieldColors(),
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        noteColors.forEach { c ->
+                            ColorDotOption(
+                                colorArgb = c,
+                                selected = noteColor == c,
+                                onClick = { noteColor = c }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (noteText.isNotBlank()) {
+                            pushUndoSnapshot()
+                            val idx = stickyNotes.indexOfFirst { it.id == draftNote.id }
+                            val updated = draftNote.copy(text = noteText.trim(), colorArgb = noteColor)
+                            if (idx != -1) stickyNotes[idx] = updated else stickyNotes.add(updated)
+                        }
+                        editingStickyNote = null
+                    }
+                ) { Text("Save Note") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (stickyNotes.any { it.id == draftNote.id }) {
+                        TextButton(
+                            onClick = {
+                                pushUndoSnapshot()
+                                stickyNotes.removeAll { it.id == draftNote.id }
+                                editingStickyNote = null
+                            }
+                        ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    }
+                    TextButton(onClick = { editingStickyNote = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
     // Dialog: Quick Pick from All Detected Lines
     if (showFindAndReplaceListSheet) {
         AlertDialog(
             onDismissRequest = { showFindAndReplaceListSheet = false },
+            shape = LiquidGlassDialogShape,
+            containerColor = liquidGlassDialogContainerColor(),
             title = {
                 Text(
                     text = "Select PDF Text to Edit",
@@ -1824,6 +2472,8 @@ fun DirectPdfEditorScreen(
         var tempTitle by remember(editableTitle) { mutableStateOf(editableTitle) }
         AlertDialog(
             onDismissRequest = { showRenameTitleDialog = false },
+            shape = LiquidGlassDialogShape,
+            containerColor = liquidGlassDialogContainerColor(),
             title = { Text("Name PDF Document") },
             text = {
                 OutlinedTextField(
@@ -1879,6 +2529,8 @@ private fun DirectTextPatchEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = LiquidGlassDialogShape,
+        containerColor = liquidGlassDialogContainerColor(),
         title = {
             Text(
                 text = if (initialPatch.originalReplacedText.isNotBlank()) {
@@ -2228,7 +2880,10 @@ private fun drawEditedElementsAndStrokesOnCanvas(
     canvasWidth: Float,
     canvasHeight: Float,
     brushStrokes: List<DirectBrushStroke>,
-    textPatches: List<DirectTextPatchItem>
+    textPatches: List<DirectTextPatchItem>,
+    stickyNotes: List<DirectStickyNoteItem> = emptyList(),
+    imageStamps: List<DirectImageStampItem> = emptyList(),
+    redactionRects: List<DirectRedactionRect> = emptyList()
 ) {
     // 1. Render freehand brush strokes (Whiteout, Highlighter, Ink Pen)
     for (stroke in brushStrokes) {
@@ -2362,6 +3017,120 @@ private fun drawEditedElementsAndStrokesOnCanvas(
             baselineY += singleLineH * 1.12f
         }
     }
+
+    // 4. Fourth pass: render movable image stamps
+    for (stamp in imageStamps) {
+        val dstW = (stamp.widthNorm * canvasWidth).coerceAtLeast(24f)
+        val aspect = stamp.bitmap.height.toFloat() / stamp.bitmap.width.coerceAtLeast(1)
+        val dstH = dstW * aspect
+        val dstLeft = (stamp.normX * canvasWidth).coerceIn(0f, (canvasWidth - dstW).coerceAtLeast(0f))
+        val dstTop = (stamp.normY * canvasHeight).coerceIn(0f, (canvasHeight - dstH).coerceAtLeast(0f))
+        val dstRect = RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
+        val imgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG or AndroidPaint.FILTER_BITMAP_FLAG)
+        nativeCanvas.drawBitmap(stamp.bitmap, null, dstRect, imgPaint)
+    }
+
+    // 5. Fifth pass: render sticky note annotations
+    for (note in stickyNotes) {
+        val noteW = (canvasWidth * 0.28f).coerceAtLeast(120f)
+        val notePad = (canvasWidth * 0.015f).coerceAtLeast(8f)
+        val notePaint = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.rgb(30, 41, 59)
+            textSize = (canvasHeight * 0.017f).coerceIn(13f, 44f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        val innerW = (noteW - notePad * 2f).toInt().coerceAtLeast(40)
+        val layout = StaticLayout.Builder.obtain(note.text, 0, note.text.length, notePaint, innerW)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+        val noteH = layout.height + notePad * 2f + (noteW * 0.06f)
+        val left = (note.normX * canvasWidth).coerceIn(4f, (canvasWidth - noteW - 4f).coerceAtLeast(4f))
+        val top = (note.normY * canvasHeight).coerceIn(4f, (canvasHeight - noteH - 4f).coerceAtLeast(4f))
+        val rect = RectF(left, top, left + noteW, top + noteH)
+        val shadowRect = RectF(left + 3f, top + 5f, left + noteW + 3f, top + noteH + 5f)
+        val shadowPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(46, 15, 23, 42)
+        }
+        val bgPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = note.colorArgb
+        }
+        val borderPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(80, 120, 53, 15)
+            style = AndroidPaint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val radius = (canvasWidth * 0.012f).coerceAtLeast(8f)
+        nativeCanvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
+        nativeCanvas.drawRoundRect(rect, radius, radius, bgPaint)
+        nativeCanvas.drawRoundRect(rect, radius, radius, borderPaint)
+        nativeCanvas.save()
+        nativeCanvas.translate(left + notePad, top + notePad)
+        layout.draw(nativeCanvas)
+        nativeCanvas.restore()
+    }
+
+    // 6. Final pass: permanent opaque black redactions drawn strictly on top of all elements
+    if (redactionRects.isNotEmpty()) {
+        val redactPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.BLACK
+            style = AndroidPaint.Style.FILL
+        }
+        for (rect in redactionRects) {
+            val l = (rect.leftNorm * canvasWidth).coerceIn(0f, canvasWidth)
+            val t = (rect.topNorm * canvasHeight).coerceIn(0f, canvasHeight)
+            val r = (rect.rightNorm * canvasWidth).coerceIn(l, canvasWidth)
+            val b = (rect.bottomNorm * canvasHeight).coerceIn(t, canvasHeight)
+            nativeCanvas.drawRect(l, t, r, b, redactPaint)
+        }
+    }
+}
+
+/**
+ * Estimates whether a detected PDF text region resembles Serif, Monospace, or Sans-Serif typography
+ * by inspecting vertical ink column density and stroke edge transitions.
+ */
+private fun detectFontStyleForPatch(bitmap: Bitmap, patch: DirectTextPatchItem): DirectFontStyle {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 16 || h < 16) return DirectFontStyle.CLEAN_SANS
+    val x0 = (patch.origLeftNorm * w).toInt().coerceIn(0, w - 1)
+    val x1 = (patch.origRightNorm * w).toInt().coerceIn(x0 + 1, w)
+    val y0 = (patch.origTopNorm * h).toInt().coerceIn(0, h - 1)
+    val y1 = (patch.origBottomNorm * h).toInt().coerceIn(y0 + 1, h)
+    val regionH = (y1 - y0).coerceAtLeast(1)
+    val regionW = (x1 - x0).coerceAtLeast(1)
+
+    var edgeRowInk = 0
+    var midRowInk = 0
+    val topBand = y0 + (regionH * 0.15f).toInt()
+    val botBand = y1 - (regionH * 0.15f).toInt()
+    val midBandStart = y0 + (regionH * 0.35f).toInt()
+    val midBandEnd = y0 + (regionH * 0.65f).toInt()
+    var topBotSamples = 1
+    var midSamples = 1
+
+    for (y in y0 until y1) {
+        for (x in x0 until x1 step max(1, regionW / 60)) {
+            val px = bitmap.getPixel(x, y)
+            val lum = (AndroidColor.red(px) * 77 + AndroidColor.green(px) * 150 + AndroidColor.blue(px) * 29) shr 8
+            val isInk = lum < 140
+            if (y <= topBand || y >= botBand) {
+                topBotSamples++
+                if (isInk) edgeRowInk++
+            } else if (y in midBandStart..midBandEnd) {
+                midSamples++
+                if (isInk) midRowInk++
+            }
+        }
+    }
+    val edgeDensity = edgeRowInk.toFloat() / topBotSamples
+    val midDensity = midRowInk.toFloat() / midSamples
+    return when {
+        edgeDensity > midDensity * 1.18f -> DirectFontStyle.BOOK_SERIF
+        patch.text.contains(" ") && regionW > regionH * 14 && midDensity < 0.24f -> DirectFontStyle.MONO
+        else -> DirectFontStyle.CLEAN_SANS
+    }
 }
 
 /**
@@ -2459,7 +3228,10 @@ private fun sampleInkColorInRegion(
 fun renderDirectEditedPageBitmap(
     sourceBitmap: Bitmap,
     brushStrokes: List<DirectBrushStroke>,
-    textPatches: List<DirectTextPatchItem>
+    textPatches: List<DirectTextPatchItem>,
+    stickyNotes: List<DirectStickyNoteItem> = emptyList(),
+    imageStamps: List<DirectImageStampItem> = emptyList(),
+    redactionRects: List<DirectRedactionRect> = emptyList()
 ): Bitmap {
     val out = sourceBitmap.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = AndroidCanvas(out)
@@ -2468,7 +3240,10 @@ fun renderDirectEditedPageBitmap(
         canvasWidth = out.width.toFloat(),
         canvasHeight = out.height.toFloat(),
         brushStrokes = brushStrokes,
-        textPatches = textPatches
+        textPatches = textPatches,
+        stickyNotes = stickyNotes,
+        imageStamps = imageStamps,
+        redactionRects = redactionRects
     )
     return out
 }

@@ -10,17 +10,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,10 +36,19 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +84,7 @@ import com.example.ui.screens.CameraAndEdgeScreen
 import com.example.ui.screens.DirectPdfEditorScreen
 import com.example.ui.screens.DocumentDetailScreen
 import com.example.ui.screens.EnhanceAndOcrScreen
+import com.example.ui.screens.GeminiAiStudioScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PdfToolsAndConvertScreen
 import com.example.ui.screens.SettingsScreen
@@ -114,6 +130,9 @@ data class DocumentDetailRoute(val documentId: String)
 @Serializable
 data class DirectPdfEditorRoute(val documentId: String, val initialPageIndex: Int = 0)
 
+@Serializable
+data class AiStudioRoute(val documentId: String? = null)
+
 class MainActivity : FragmentActivity() {
 
     private lateinit var appContainer: AppContainer
@@ -136,7 +155,13 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null && intent != null) {
             try {
                 val act = intent.action
-                if (act == Intent.ACTION_SEND || act == Intent.ACTION_SEND_MULTIPLE || act == Intent.ACTION_VIEW) {
+                if (act == Intent.ACTION_SEND ||
+                    act == Intent.ACTION_SEND_MULTIPLE ||
+                    act == Intent.ACTION_VIEW ||
+                    act == "com.example.ACTION_QUICK_SCAN" ||
+                    act == "com.example.ACTION_QUICK_QR" ||
+                    act == "com.example.ACTION_QUICK_TOOLS"
+                ) {
                     pendingIncomingIntent.value = intent
                 }
             } catch (e: Throwable) {
@@ -168,7 +193,10 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            DocuScanTheme(themeMode = rootSettings.themeMode) {
+            DocuScanTheme(
+                themeMode = rootSettings.themeMode,
+                smoothPerformanceMode = rootSettings.smoothPerformanceMode
+            ) {
                 val isDark = LocalIsDarkGlass.current
                 var showStartupMotion by rememberSaveable { mutableStateOf(true) }
 
@@ -236,7 +264,13 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val act = intent.action
-        if (act == Intent.ACTION_SEND || act == Intent.ACTION_SEND_MULTIPLE || act == Intent.ACTION_VIEW) {
+        if (act == Intent.ACTION_SEND ||
+            act == Intent.ACTION_SEND_MULTIPLE ||
+            act == Intent.ACTION_VIEW ||
+            act == "com.example.ACTION_QUICK_SCAN" ||
+            act == "com.example.ACTION_QUICK_QR" ||
+            act == "com.example.ACTION_QUICK_TOOLS"
+        ) {
             pendingIncomingIntent.value = intent
         }
     }
@@ -279,7 +313,11 @@ fun DocuScanMainShell(
     val scanSession by viewModel.scanSession.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
-    // Handle incoming shared Picture(s) or PDF from other apps (Gallery, WhatsApp, Files, etc.)
+    // 4-Tab HorizontalPager state: 0 = Library, 1 = Scan, 2 = Tools, 3 = Settings
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    var lastHapticPage by rememberSaveable { mutableIntStateOf(0) }
+
+    // Handle incoming shared Picture(s), PDF, or Launcher Shortcuts
     LaunchedEffect(incomingShareIntent) {
         val intent = incomingShareIntent ?: return@LaunchedEffect
         val action = intent.action
@@ -288,6 +326,23 @@ fun DocuScanMainShell(
 
         try {
             when (action) {
+                "com.example.ACTION_QUICK_SCAN" -> {
+                    viewModel.startNewScanSession(ScannerCaptureMode.STANDARD_BATCH)
+                    navController.popBackStack(LibraryRoute, inclusive = false)
+                    pagerState.animateScrollToPage(1)
+                }
+
+                "com.example.ACTION_QUICK_QR" -> {
+                    viewModel.startNewScanSession(ScannerCaptureMode.QR_BARCODE)
+                    navController.popBackStack(LibraryRoute, inclusive = false)
+                    pagerState.animateScrollToPage(1)
+                }
+
+                "com.example.ACTION_QUICK_TOOLS" -> {
+                    navController.popBackStack(LibraryRoute, inclusive = false)
+                    pagerState.animateScrollToPage(2)
+                }
+
                 Intent.ACTION_SEND -> {
                     val uri = extractSingleUriFromIntent(intent) ?: return@LaunchedEffect
                     if (mime.contains("pdf", ignoreCase = true) || uri.toString().endsWith(".pdf", ignoreCase = true)) {
@@ -348,10 +403,6 @@ fun DocuScanMainShell(
             viewModel.showStatus("Unable to open shared file.")
         }
     }
-
-    // 4-Tab HorizontalPager state: 0 = Library, 1 = Scan, 2 = Tools, 3 = Settings
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
-    var lastHapticPage by rememberSaveable { mutableIntStateOf(0) }
 
     // Trigger subtle tactile vibration haptic when swiping left/right settles on a new tab
     LaunchedEffect(pagerState.settledPage) {
@@ -420,10 +471,97 @@ fun DocuScanMainShell(
 
     // Root full-bleed GlassScreenBackground so content and floating glass nav bar blend 100% seamlessly
     GlassScreenBackground(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            NavHost(
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isExpandedScreen = maxWidth >= 840.dp
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isExpandedScreen && showBottomBar) {
+                    FrostedGlassCard(
+                        cornerRadius = 0.dp,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(88.dp)
+                    ) {
+                        NavigationRail(
+                            containerColor = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .padding(vertical = 12.dp)
+                        ) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            val railItems = listOf(
+                                Triple("Library", Icons.Outlined.Folder to Icons.Filled.Folder, 0),
+                                Triple("Scan", Icons.Outlined.DocumentScanner to Icons.Filled.DocumentScanner, 1),
+                                Triple("Tools", Icons.Outlined.Build to Icons.Filled.Build, 2),
+                                Triple("Settings", Icons.Outlined.Settings to Icons.Filled.Settings, 3)
+                            )
+                            railItems.forEach { (label, icons, tabIdx) ->
+                                val selected = activeTabIndex == tabIdx
+                                val tag = when (tabIdx) {
+                                    0 -> "nav_tab_library"
+                                    1 -> "nav_tab_scan"
+                                    2 -> "nav_tab_pdf_tools"
+                                    else -> "nav_tab_settings"
+                                }
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (tabIdx == 1 && activeTabIndex != 1) {
+                                            viewModel.startNewScanSession(ScannerCaptureMode.STANDARD_BATCH)
+                                        }
+                                        switchToPagerTab(tabIdx)
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) icons.second else icons.first,
+                                            contentDescription = label
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(tag)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    NavHost(
                 navController = navController,
                 startDestination = LibraryRoute,
+                enterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = tween(260)) { it / 10 }
+                },
+                exitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        slideOutHorizontally(animationSpec = tween(220)) { -it / 16 }
+                },
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(200)) +
+                        slideInHorizontally(animationSpec = tween(240)) { -it / 14 }
+                },
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(180)) +
+                        slideOutHorizontally(animationSpec = tween(220)) { it / 10 }
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 composable<LibraryRoute> {
@@ -490,6 +628,9 @@ fun DocuScanMainShell(
                                 },
                                 onNavigateToEnhance = {
                                     navController.navigate(EnhanceOcrRoute)
+                                },
+                                onOpenAiStudio = {
+                                    navController.navigate(AiStudioRoute(null))
                                 }
                             )
 
@@ -559,6 +700,9 @@ fun DocuScanMainShell(
                         },
                         onNavigateToEnhance = {
                             navController.navigate(EnhanceOcrRoute)
+                        },
+                        onOpenAiStudio = {
+                            navController.navigate(AiStudioRoute(null))
                         }
                     )
                 }
@@ -590,6 +734,9 @@ fun DocuScanMainShell(
                         onBack = { navController.popBackStack() },
                         onOpenDirectPdfEditor = { pageIdx ->
                             navController.navigate(DirectPdfEditorRoute(route.documentId, pageIdx))
+                        },
+                        onOpenAiStudio = {
+                            navController.navigate(AiStudioRoute(route.documentId))
                         }
                     )
                 }
@@ -608,10 +755,19 @@ fun DocuScanMainShell(
                         }
                     )
                 }
+
+                composable<AiStudioRoute> { backStackEntry ->
+                    val route = backStackEntry.toRoute<AiStudioRoute>()
+                    GeminiAiStudioScreen(
+                        viewModel = viewModel,
+                        initialDocumentId = route.documentId,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             // Floating Glass Status Pill positioned cleanly above the Liquid Glass Bottom Bar
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = statusBanner != null,
                 enter = fadeIn() + slideInVertically { it / 2 },
                 exit = fadeOut() + slideOutVertically { it / 2 },
@@ -656,63 +812,63 @@ fun DocuScanMainShell(
                 }
             }
 
-            // Seamless Floating Liquid Glass Navigation Bar (overlays content for zero-seam Light/Dark blending)
-            AnimatedVisibility(
-                visible = showBottomBar,
-                enter = fadeIn() + slideInVertically { it },
-                exit = fadeOut() + slideOutVertically { it },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
-                LiquidGlassBottomBar(
-                    selectedProgressProvider = {
-                        if (isLibraryDestination) {
-                            (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
-                        } else {
-                            activeTabIndex.toFloat()
-                        }
-                    },
-                    onCenterCameraClick = {
-                        if (activeTabIndex != 1) {
-                            viewModel.startNewScanSession(ScannerCaptureMode.STANDARD_BATCH)
-                        }
-                        switchToPagerTab(1)
-                    },
-                    tabs = listOf(
-                        LiquidGlassNavTab(
-                            label = "Library",
-                            icon = Icons.Default.Folder,
-                            selected = activeTabIndex == 0,
-                            testTag = "nav_tab_library",
-                            onClick = { switchToPagerTab(0) }
-                        ),
-                        LiquidGlassNavTab(
-                            label = "Scan",
-                            icon = Icons.Default.DocumentScanner,
-                            selected = activeTabIndex == 1,
-                            testTag = "nav_tab_scan",
-                            onClick = {
-                                if (activeTabIndex != 1) {
-                                    viewModel.startNewScanSession(ScannerCaptureMode.STANDARD_BATCH)
+                    // Seamless Floating Liquid Glass Navigation Bar (phone / compact screens only)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showBottomBar && !isExpandedScreen,
+                        enter = fadeIn() + slideInVertically { it },
+                        exit = fadeOut() + slideOutVertically { it },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    ) {
+                        LiquidGlassBottomBar(
+                            selectedProgressProvider = {
+                                if (isLibraryDestination) {
+                                    (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
+                                } else {
+                                    activeTabIndex.toFloat()
                                 }
-                                switchToPagerTab(1)
-                            }
-                        ),
-                        LiquidGlassNavTab(
-                            label = "Tools",
-                            icon = Icons.Default.Build,
-                            selected = activeTabIndex == 2,
-                            testTag = "nav_tab_pdf_tools",
-                            onClick = { switchToPagerTab(2) }
-                        ),
-                        LiquidGlassNavTab(
-                            label = "Settings",
-                            icon = Icons.Default.Settings,
-                            selected = activeTabIndex == 3,
-                            testTag = "nav_tab_settings",
-                            onClick = { switchToPagerTab(3) }
+                            },
+                            tabs = listOf(
+                                LiquidGlassNavTab(
+                                    label = "Library",
+                                    icon = Icons.Outlined.Folder,
+                                    selectedIcon = Icons.Filled.Folder,
+                                    selected = activeTabIndex == 0,
+                                    testTag = "nav_tab_library",
+                                    onClick = { switchToPagerTab(0) }
+                                ),
+                                LiquidGlassNavTab(
+                                    label = "Scan",
+                                    icon = Icons.Outlined.DocumentScanner,
+                                    selectedIcon = Icons.Filled.DocumentScanner,
+                                    selected = activeTabIndex == 1,
+                                    testTag = "nav_tab_scan",
+                                    onClick = {
+                                        if (activeTabIndex != 1) {
+                                            viewModel.startNewScanSession(ScannerCaptureMode.STANDARD_BATCH)
+                                        }
+                                        switchToPagerTab(1)
+                                    }
+                                ),
+                                LiquidGlassNavTab(
+                                    label = "Tools",
+                                    icon = Icons.Outlined.Build,
+                                    selectedIcon = Icons.Filled.Build,
+                                    selected = activeTabIndex == 2,
+                                    testTag = "nav_tab_pdf_tools",
+                                    onClick = { switchToPagerTab(2) }
+                                ),
+                                LiquidGlassNavTab(
+                                    label = "Settings",
+                                    icon = Icons.Outlined.Settings,
+                                    selectedIcon = Icons.Filled.Settings,
+                                    selected = activeTabIndex == 3,
+                                    testTag = "nav_tab_settings",
+                                    onClick = { switchToPagerTab(3) }
+                                )
+                            )
                         )
-                    )
-                )
+                    }
+                }
             }
         }
     }

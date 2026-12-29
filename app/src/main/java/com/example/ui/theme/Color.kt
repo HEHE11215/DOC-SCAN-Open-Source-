@@ -2,50 +2,63 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// shadcn/ui Zinc Neutral Scale
-val Zinc50 = Color(0xFFFAFAFA)
-val Zinc100 = Color(0xFFF4F4F5)
-val Zinc200 = Color(0xFFE4E4E7)
-val Zinc300 = Color(0xFFD4D4D8)
-val Zinc400 = Color(0xFFA1A1AA)
-val Zinc500 = Color(0xFF71717A)
-val Zinc600 = Color(0xFF52525B)
-val Zinc700 = Color(0xFF3F3F46)
-val Zinc800 = Color(0xFF27272A)
-val Zinc900 = Color(0xFF18181B)
-val Zinc950 = Color(0xFF09090B)
+// Neutral Optical Scale (refined for crisp readability on light and dark glass)
+val Zinc50 = Color(0xFFF8FAFF)
+val Zinc100 = Color(0xFFEEF3FA)
+val Zinc200 = Color(0xFFDCE5F2)
+val Zinc300 = Color(0xFFC2CFE2)
+val Zinc400 = Color(0xFF94A3B8)
+val Zinc500 = Color(0xFF64748B)
+val Zinc600 = Color(0xFF475569)
+val Zinc700 = Color(0xFF334155)
+val Zinc800 = Color(0xFF1E293B)
+val Zinc900 = Color(0xFF111827)
+val Zinc950 = Color(0xFF080C14)
 
-// Semantic Tokens mapped to Minimalist Monochrome Zinc shadcn/ui
+// Optical Liquid Glass Accents (balanced saturation for higher contrast & eye comfort)
+val LiquidBlueLight = Color(0xFF0F5CE5)
+val LiquidBlueDark = Color(0xFF4C9AFF)
+val LiquidCyan = Color(0xFF06B6D4)
+val LiquidCyanSoft = Color(0xFF7DD3FC)
+val LiquidIndigo = Color(0xFF4F46E5)
+val LiquidViolet = Color(0xFF9D8AFB)
+val LiquidIce = Color(0xFFE0F2FE)
+
+// Semantic Tokens mapped to Optical Liquid Glass Palette
 val DeepNavy = Zinc950
 val SlateNavy = Zinc900
-val ElectricTeal = Zinc900       // Primary ink in Light / mapped via ColorScheme in Dark
-val LuminousCyan = Zinc400       // Subtle monochrome highlight
-val RoyalBlue = Zinc900          // Primary Zinc-900 action surface
-val IndigoAccent = Zinc700       // Secondary monochrome accent
-val EmeraldSuccess = Color(0xFF10B981)
-val AmberWarning = Color(0xFFF59E0B)
-val CrimsonError = Color(0xFFEF4444)
+val ElectricTeal = Color(0xFF0891B2)
+val LuminousCyan = Color(0xFF38BDF8)
+val RoyalBlue = LiquidBlueLight
+val IndigoAccent = LiquidIndigo
+val EmeraldSuccess = Color(0xFF059669)
+val AmberWarning = Color(0xFFD97706)
+val CrimsonError = Color(0xFFDC2626)
 
-// Legacy accent references mapped to refined monochrome Zinc tones
-val RgbCyan = Zinc300
-val RgbBlue = Zinc500
-val RgbViolet = Zinc400
-val RgbMagenta = Zinc600
-val RgbOrange = Zinc400
-val RgbEmerald = Zinc300
+// Subtle Chromatic Dispersion Rim Palette
+val RgbCyan = Color(0xFF67E8F9)
+val RgbBlue = Color(0xFF60A5FA)
+val RgbViolet = Color(0xFFC4B5FD)
+val RgbMagenta = Color(0xFFF0ABFC)
+val RgbOrange = Color(0xFFFBBF24)
+val RgbEmerald = Color(0xFF34D399)
 
-// Light shadcn/ui Zinc Surfaces (--background: #FFFFFF, --muted: #F4F4F5, --border: #E4E4E7)
-val LightBackground = Color(0xFFFFFFFF)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Zinc100
-val LightOnSurface = Zinc950
-val LightOnSurfaceVariant = Zinc500
-val LightBorder = Zinc200
+// Light Liquid Glass Surfaces (airy, crisp contrast so labels never look washed out)
+val LightBackground = Color(0xFFF3F6FB)
+val LightBackgroundBottom = Color(0xFFE9EFF8)
+val LightSurface = Color(0xE0FFFFFF)
+val LightSurfaceVariant = Color(0xCCEAF0FA)
+val LightOnSurface = Color(0xFF0F172A)
+val LightOnSurfaceVariant = Color(0xFF3B4C66)
+val LightBorder = Color(0xEBFFFFFF)
+val LightRimCool = Color(0x668DAAD8)
 
-// Dark shadcn/ui Zinc Surfaces (--background: #09090B, --muted: #18181B, --border: #27272A)
-val DarkBackground = Zinc950
-val DarkSurface = Color(0xFF0F0F12)
-val DarkSurfaceVariant = Zinc900
-val DarkOnSurface = Zinc50
-val DarkOnSurfaceVariant = Zinc400
-val DarkBorder = Zinc800
+// Dark Liquid Glass Surfaces (clean obsidian base with sharp foreground contrast)
+val DarkBackground = Color(0xFF080C14)
+val DarkBackgroundBottom = Color(0xFF0E1422)
+val DarkSurface = Color(0xCC151E30)
+val DarkSurfaceVariant = Color(0xC21D2940)
+val DarkOnSurface = Color(0xFFF1F5FB)
+val DarkOnSurfaceVariant = Color(0xFFA8B8D0)
+val DarkBorder = Color(0x3DFFFFFF)
+val DarkRimCool = Color(0x2B7DD3FC)

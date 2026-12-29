@@ -63,6 +63,7 @@ import com.example.ui.theme.AshirCreditsDialog
 import com.example.ui.theme.ElectricTeal
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
+import com.example.ui.theme.GlassBadge
 import com.example.ui.theme.GlassScreenBackground
 import com.example.ui.theme.GlassThemeTogglePill
 import com.example.ui.theme.LocalIsDarkGlass
@@ -281,17 +282,26 @@ fun AuthScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Surface(
-                        color = ElectricTeal.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(12.dp)
+                    GlassBadge(
+                        text = "LIQUID GLASS EDITION",
+                        tinted = true
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    FrostedGlassCard(
+                        cornerRadius = 14.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "★ FREE DIRECT PDF EDITOR • Change Names, Letters & Comments Instantly",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
 

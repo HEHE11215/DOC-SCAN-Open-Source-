@@ -18,7 +18,10 @@ class AppContainer(context: Context) {
             appContext,
             DocuScanDatabase::class.java,
             "docuscan_local.db"
-        ).fallbackToDestructiveMigration(true).build()
+        )
+            .addMigrations(DocuScanDatabase.MIGRATION_1_2, DocuScanDatabase.MIGRATION_2_3)
+            .fallbackToDestructiveMigration(true)
+            .build()
     }
 
     val firestore: FirebaseFirestore? by lazy {

@@ -121,17 +121,29 @@ class DocuScanViewModel(
     private val _unlockedDocIds = MutableStateFlow<Set<String>>(emptySet())
     val unlockedDocIds: StateFlow<Set<String>> = _unlockedDocIds.asStateFlow()
 
+    private val _unlockedFolderIds = MutableStateFlow<Set<String>>(emptySet())
+    val unlockedFolderIds: StateFlow<Set<String>> = _unlockedFolderIds.asStateFlow()
+
     private val _isAppUnlocked = MutableStateFlow(false)
     val isAppUnlocked: StateFlow<Boolean> = _isAppUnlocked.asStateFlow()
 
+    val allDocuments: StateFlow<List<ScannedDocumentEntity>> = documentRepository.allDocuments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val trashedDocuments: StateFlow<List<ScannedDocumentEntity>> = documentRepository.trashedDocuments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val filteredDocuments: StateFlow<List<ScannedDocumentEntity>> = combine(
         documentRepository.allDocuments,
+        combine(documentRepository.allFolders, _unlockedFolderIds) { f, u -> f to u },
         _searchQuery,
-        _selectedCategory,
-        _selectedFolderId,
+        combine(_selectedCategory, _selectedFolderId) { c, fId -> c to fId },
         combine(_onlyFavorites, _sortOption) { fav, sort -> fav to sort }
-    ) { docs, query, category, folderId, (favOnly, sort) ->
+    ) { docs, (allFolders, unlockedFolders), query, (category, folderId), (favOnly, sort) ->
+        val lockedFolderIds = allFolders.filter { it.isLocked && it.id !in unlockedFolders }.map { it.id }.toSet()
         docs.filter { doc ->
+            // Hide documents inside locked private folders until that folder is unlocked
+            val isHiddenByLockedFolder = doc.folderId.isNotEmpty() && doc.folderId in lockedFolderIds
             val matchesQuery = if (query.isBlank()) {
                 true
             } else {
@@ -139,27 +151,30 @@ class DocuScanViewModel(
                 doc.title.lowercase().contains(q) ||
                     doc.ocrText.lowercase().contains(q) ||
                     doc.aiSummary.lowercase().contains(q) ||
-                    doc.tagsCsv.lowercase().contains(q)
+                    doc.tagsCsv.lowercase().contains(q) ||
+                    doc.reminderNote.lowercase().contains(q)
             }
             val matchesCategory = category == DocumentCategory.ALL ||
                 doc.category.equals(category.label, ignoreCase = true)
             val matchesFolder = folderId == null || doc.folderId == folderId
             val matchesFav = !favOnly || doc.isFavorite
-            matchesQuery && matchesCategory && matchesFolder && matchesFav
+            !isHiddenByLockedFolder && matchesQuery && matchesCategory && matchesFolder && matchesFav
         }.let { filtered ->
-            when (sort) {
-                SortOption.DATE_DESC -> filtered.sortedByDescending { it.createdAt }
-                SortOption.DATE_ASC -> filtered.sortedBy { it.createdAt }
-                SortOption.NAME_ASC -> filtered.sortedBy { it.title.lowercase() }
-                SortOption.SIZE_DESC -> filtered.sortedByDescending { it.fileSizeBytes }
-                SortOption.PAGES_DESC -> filtered.sortedByDescending { it.pageCount }
+            val comparator: Comparator<ScannedDocumentEntity> = when (sort) {
+                SortOption.DATE_DESC -> compareByDescending<ScannedDocumentEntity> { it.isPinned }.thenByDescending { it.createdAt }
+                SortOption.DATE_ASC -> compareByDescending<ScannedDocumentEntity> { it.isPinned }.thenBy { it.createdAt }
+                SortOption.NAME_ASC -> compareByDescending<ScannedDocumentEntity> { it.isPinned }.thenBy { it.title.lowercase() }
+                SortOption.SIZE_DESC -> compareByDescending<ScannedDocumentEntity> { it.isPinned }.thenByDescending { it.fileSizeBytes }
+                SortOption.PAGES_DESC -> compareByDescending<ScannedDocumentEntity> { it.isPinned }.thenByDescending { it.pageCount }
             }
+            filtered.sortedWith(comparator)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
         viewModelScope.launch {
             val isSignedIn = currentUserId.isNotBlank() && currentUserId != "guest"
+            documentRepository.purgeExpiredTrash(retentionDays = 30)
             documentRepository.ensureStarterDataIfEmpty(autoSyncToCloud = isSignedIn)
             if (isSignedIn) {
                 documentRepository.syncFromCloudToLocal()
@@ -217,6 +232,36 @@ class DocuScanViewModel(
         }
     }
 
+    fun togglePin(doc: ScannedDocumentEntity) {
+        viewModelScope.launch {
+            val next = !doc.isPinned
+            documentRepository.setDocumentPinned(doc.id, next)
+            showStatus(if (next) "Pinned to top" else "Unpinned document")
+        }
+    }
+
+    fun updateDocumentReminder(doc: ScannedDocumentEntity, expiryDateMillis: Long, reminderNote: String) {
+        viewModelScope.launch {
+            documentRepository.updateDocumentMetadata(
+                doc.copy(expiryDateMillis = expiryDateMillis, reminderNote = reminderNote.trim())
+            )
+            showStatus(if (expiryDateMillis > 0L || reminderNote.isNotBlank()) "Reminder saved" else "Reminder cleared")
+        }
+    }
+
+    fun favoriteSelectedDocuments(isFavorite: Boolean) {
+        val ids = _selectedDocIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            documentRepository.setDocumentsFavorite(ids, isFavorite)
+            clearDocSelection()
+            showStatus(
+                if (isFavorite) "Starred ${ids.size} document(s)"
+                else "Removed star from ${ids.size} document(s)"
+            )
+        }
+    }
+
     fun renameDocument(doc: ScannedDocumentEntity, newTitle: String) {
         if (newTitle.isBlank()) return
         viewModelScope.launch {
@@ -249,8 +294,8 @@ class DocuScanViewModel(
 
     fun deleteDocument(docId: String) {
         viewModelScope.launch {
-            documentRepository.deleteDocument(docId)
-            showStatus("Document deleted")
+            documentRepository.moveToTrash(docId)
+            showStatus("Moved to Recently Deleted (30-day restore)")
         }
     }
 
@@ -258,9 +303,42 @@ class DocuScanViewModel(
         val ids = _selectedDocIds.value.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            documentRepository.deleteMultipleDocuments(ids)
+            documentRepository.moveMultipleToTrash(ids)
             clearDocSelection()
-            showStatus("Deleted ${ids.size} document(s)")
+            showStatus("Moved ${ids.size} document(s) to Recently Deleted")
+        }
+    }
+
+    fun restoreFromTrash(docId: String) {
+        viewModelScope.launch {
+            documentRepository.restoreFromTrash(docId)
+            showStatus("Document restored to Library")
+        }
+    }
+
+    fun permanentlyDeleteDocument(docId: String) {
+        viewModelScope.launch {
+            documentRepository.deleteDocument(docId)
+            showStatus("Document permanently deleted")
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val count = documentRepository.emptyTrash()
+            showStatus(if (count > 0) "Emptied $count item(s) from Trash" else "Trash is already empty")
+        }
+    }
+
+    fun duplicateDocument(docId: String, onCreated: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val copy = documentRepository.duplicateDocument(docId)
+            if (copy != null) {
+                showStatus("Duplicated as \"${copy.title}\"")
+                onCreated(copy.id)
+            } else {
+                showStatus("Could not duplicate document")
+            }
         }
     }
 
@@ -272,12 +350,47 @@ class DocuScanViewModel(
         }
     }
 
+    fun renameFolder(folder: FolderEntity, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            documentRepository.renameFolder(folder, clean)
+            showStatus("Folder renamed to \"$clean\"")
+        }
+    }
+
     fun deleteFolder(folderId: String) {
         viewModelScope.launch {
             if (_selectedFolderId.value == folderId) _selectedFolderId.value = null
+            _unlockedFolderIds.update { it - folderId }
             documentRepository.deleteFolder(folderId)
             showStatus("Folder removed")
         }
+    }
+
+    fun toggleFolderLocked(folder: FolderEntity) {
+        viewModelScope.launch {
+            val next = !folder.isLocked
+            documentRepository.setFolderLocked(folder, next)
+            if (next) {
+                _unlockedFolderIds.update { it - folder.id }
+                if (_selectedFolderId.value == folder.id) _selectedFolderId.value = null
+                showStatus("\"${folder.name}\" is now private & locked")
+            } else {
+                showStatus("\"${folder.name}\" unlocked permanently")
+            }
+        }
+    }
+
+    fun markFolderUnlocked(folderId: String) {
+        _unlockedFolderIds.update { it + folderId }
+        _selectedFolderId.value = folderId
+    }
+
+    fun lockFolderAgain(folderId: String) {
+        _unlockedFolderIds.update { it - folderId }
+        if (_selectedFolderId.value == folderId) _selectedFolderId.value = null
+        showStatus("Private folder locked")
     }
 
     fun syncLibraryWithCloud() {
@@ -294,10 +407,11 @@ class DocuScanViewModel(
     // --- Scanner & Edge Detection Pipeline ---
 
     fun startNewScanSession(mode: ScannerCaptureMode = ScannerCaptureMode.STANDARD_BATCH) {
-        val defaultScript = settings.value.defaultOcrScript
+        val currentSettings = settings.value
         _scanSession.value = ActiveScanSessionState(
             captureMode = mode,
-            selectedOcrScript = defaultScript
+            selectedOcrScript = currentSettings.defaultOcrScript,
+            selectedCropFilter = currentSettings.defaultScanFilter
         )
     }
 
@@ -673,6 +787,37 @@ class DocuScanViewModel(
         }
     }
 
+    fun applyFilterToAllPages(filter: ScanFilter) {
+        val pagesSnapshot = _scanSession.value.pages
+        if (pagesSnapshot.isEmpty()) return
+        enhancementJob?.cancel()
+        _scanSession.update { it.copy(isProcessing = true, processingMessage = "Applying ${filter.label} to ${pagesSnapshot.size} page(s)...") }
+        enhancementJob = viewModelScope.launch {
+            val updated = pagesSnapshot.map { page ->
+                val resultBmp = ImageProcessor.applyEnhancement(
+                    source = page.croppedBitmap,
+                    filter = filter,
+                    brightness = page.brightness,
+                    contrast = page.contrast,
+                    rotationDegrees = page.rotationDegrees
+                )
+                page.copy(
+                    enhancedBitmap = resultBmp,
+                    filter = filter
+                )
+            }
+            _scanSession.update {
+                it.copy(
+                    pages = updated,
+                    selectedCropFilter = filter,
+                    isProcessing = false,
+                    processingMessage = ""
+                )
+            }
+            showStatus("Applied ${filter.label} to all ${updated.size} page(s)")
+        }
+    }
+
     fun deleteActiveDraftPage() {
         _scanSession.update { state ->
             if (state.pages.size <= 1) return@update state
@@ -790,8 +935,14 @@ class DocuScanViewModel(
             _scanSession.update {
                 it.copy(isProcessing = true, processingMessage = "Building Searchable PDF & Syncing...")
             }
+            val currentSettings = settings.value
+            val formattedTitle = com.example.utils.SmartDocumentHelper.applyFilenameTemplate(
+                template = currentSettings.filenameTemplate,
+                title = title.ifBlank { "DocScan" },
+                category = category
+            )
             val savedDoc = documentRepository.saveDraftDocument(
-                title = title.ifBlank { "DocuScan_${System.currentTimeMillis() / 1000}" },
+                title = formattedTitle,
                 category = category,
                 folderId = folderId,
                 pages = state.pages,
@@ -800,10 +951,19 @@ class DocuScanViewModel(
                 isSearchable = isSearchable,
                 watermarkText = watermarkText,
                 password = password,
-                syncToCloud = settings.value.autoCloudSync
+                syncToCloud = currentSettings.autoCloudSync
             )
+            if (currentSettings.autoCopyOcrAfterScan && savedDoc.ocrText.isNotBlank()) {
+                runCatching {
+                    val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Doc Scan OCR", savedDoc.ocrText)
+                    )
+                }
+            }
             _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
-            showStatus("Saved \"${savedDoc.title}\" (${savedDoc.pageCount} page(s))")
+            val extra = if (currentSettings.autoCopyOcrAfterScan && savedDoc.ocrText.isNotBlank()) " • OCR copied" else ""
+            showStatus("Saved \"${savedDoc.title}\" (${savedDoc.pageCount} page(s))$extra")
             onSaved(savedDoc.id)
         }
     }
@@ -1224,6 +1384,132 @@ class DocuScanViewModel(
         }
     }
 
+    fun saveAiOutputToDocumentNotes(doc: ScannedDocumentEntity, aiText: String) {
+        if (aiText.isBlank()) return
+        viewModelScope.launch {
+            documentRepository.updateDocumentMetadata(
+                doc.copy(aiSummary = aiText.trim())
+            )
+            showStatus("Saved AI output to \"${doc.title}\"")
+        }
+    }
+
+    fun exportLibraryBackup(destUri: Uri, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val res = com.example.utils.BackupZipManager.exportBackupToUri(
+                    context = appContext,
+                    destUri = destUri,
+                    folders = folders.value,
+                    documents = allDocuments.value
+                )
+                showStatus("Backup exported (${res.documentCount} docs, ${res.folderCount} folders)")
+                onComplete(true)
+            } catch (e: Throwable) {
+                showStatus("Backup export failed: ${e.localizedMessage ?: "error"}")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun restoreLibraryBackup(srcUri: Uri, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val res = com.example.utils.BackupZipManager.restoreBackupFromUri(
+                    context = appContext,
+                    srcUri = srcUri,
+                    onRestoreFolder = { folder -> documentRepository.upsertRestoredFolder(folder) },
+                    onRestoreDocument = { doc, thumb -> documentRepository.upsertRestoredDocument(doc, thumb) }
+                )
+                showStatus("Restored ${res.documentsRestored} docs & ${res.foldersRestored} folders")
+                onComplete(true)
+            } catch (e: Throwable) {
+                showStatus("Restore failed: ${e.localizedMessage ?: "invalid ZIP"}")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun createHandoutSheetDocument(
+        sourceDoc: ScannedDocumentEntity,
+        pagesPerSheet: Int,
+        onCreated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _scanSession.update {
+                it.copy(isProcessing = true, processingMessage = "Composing ${pagesPerSheet}-up A4 handout sheets...")
+            }
+            try {
+                val srcBitmaps = PdfEngine.renderPdfPages(File(sourceDoc.pdfFilePath), scaleFactor = 1.6f)
+                if (srcBitmaps.isEmpty()) {
+                    _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+                    showStatus("No renderable pages found in \"${sourceDoc.title}\"")
+                    return@launch
+                }
+
+                val sheetW = 1240
+                val sheetH = 1754
+                val chunks = srcBitmaps.chunked(pagesPerSheet.coerceIn(2, 4))
+                val drafts = chunks.mapIndexed { idx, chunk ->
+                    val sheetBmp = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(sheetBmp)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+
+                    val cols = if (pagesPerSheet >= 4) 2 else 1
+                    val rows = 2
+                    val pad = 34f
+                    val cellW = (sheetW - pad * (cols + 1)) / cols
+                    val cellH = (sheetH - pad * (rows + 1)) / rows
+                    val borderPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(203, 213, 225)
+                        style = android.graphics.Paint.Style.STROKE
+                        strokeWidth = 2.5f
+                    }
+                    val imgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+
+                    chunk.forEachIndexed { pos, pageBmp ->
+                        val col = pos % cols
+                        val row = pos / cols
+                        val cellLeft = pad + col * (cellW + pad)
+                        val cellTop = pad + row * (cellH + pad)
+                        val scale = minOf(cellW / pageBmp.width.toFloat(), cellH / pageBmp.height.toFloat())
+                        val drawW = pageBmp.width * scale
+                        val drawH = pageBmp.height * scale
+                        val dx = cellLeft + (cellW - drawW) / 2f
+                        val dy = cellTop + (cellH - drawH) / 2f
+                        val dstRect = android.graphics.RectF(dx, dy, dx + drawW, dy + drawH)
+                        canvas.drawBitmap(pageBmp, null, dstRect, imgPaint)
+                        canvas.drawRect(dstRect, borderPaint)
+                    }
+
+                    DraftScannedPage(
+                        originalBitmap = sheetBmp,
+                        croppedBitmap = sheetBmp,
+                        enhancedBitmap = sheetBmp,
+                        filter = ScanFilter.ORIGINAL,
+                        ocrText = if (idx == 0) sourceDoc.ocrText else ""
+                    )
+                }
+
+                val saved = documentRepository.saveDraftDocument(
+                    title = "${sourceDoc.title}_${pagesPerSheet}up_A4",
+                    category = sourceDoc.category,
+                    folderId = sourceDoc.folderId,
+                    pages = drafts,
+                    pageSize = PdfPageSize.A4,
+                    quality = PdfQuality.HIGH,
+                    isSearchable = true
+                )
+                _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+                showStatus("Created ${pagesPerSheet}-up A4 handout (${saved.pageCount} sheet(s))")
+                onCreated(saved.id)
+            } catch (e: Throwable) {
+                _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+                showStatus("Handout creation failed: ${e.localizedMessage ?: "error"}")
+            }
+        }
+    }
+
     fun setDocumentPassword(doc: ScannedDocumentEntity, newPassword: String) {
         viewModelScope.launch {
             val hash = PdfEngine.hashPassword(newPassword)
@@ -1562,6 +1848,25 @@ class DocuScanViewModel(
 
     fun setDefaultPageSize(size: PdfPageSize) {
         viewModelScope.launch { settingsRepository.setDefaultPageSize(size) }
+    }
+
+    fun setDefaultScanFilter(filter: ScanFilter) {
+        viewModelScope.launch { settingsRepository.setDefaultScanFilter(filter) }
+    }
+
+    fun setFilenameTemplate(template: String) {
+        viewModelScope.launch { settingsRepository.setFilenameTemplate(template) }
+    }
+
+    fun setAutoCopyOcrAfterScan(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoCopyOcrAfterScan(enabled) }
+    }
+
+    fun setSmoothPerformanceMode(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSmoothPerformanceMode(enabled)
+            showStatus(if (enabled) "Smooth Mode enabled for faster performance" else "Full Liquid Glass effects enabled")
+        }
     }
 
     fun setDefaultSearchablePdf(enabled: Boolean) {

@@ -57,6 +57,9 @@ import androidx.compose.material.icons.filled.FilterCenterFocus
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
@@ -72,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,11 +101,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.NormalizedQuad
 import com.example.domain.model.ScanFilter
+import androidx.compose.foundation.border
+import androidx.compose.material3.Surface
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.FrostedGlassCard
 import com.example.ui.theme.GlassActionButton
 import com.example.ui.theme.GlassScreenBackground
-import com.example.ui.theme.Glowing3dRgbCameraOrb
 import com.example.ui.theme.LuminousCyan
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.viewmodel.DocuScanViewModel
@@ -288,6 +293,9 @@ private fun CameraCaptureView(
     val haptics = LocalHaptics.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_AUTO) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var showGrid by remember { mutableStateOf(true) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
@@ -300,6 +308,12 @@ private fun CameraCaptureView(
 
     LaunchedEffect(flashMode) {
         imageCapture.flashMode = flashMode
+    }
+    LaunchedEffect(torchEnabled, cameraRef) {
+        runCatching { cameraRef?.cameraControl?.enableTorch(torchEnabled) }
+    }
+    LaunchedEffect(zoomRatio, cameraRef) {
+        runCatching { cameraRef?.cameraControl?.setZoomRatio(zoomRatio) }
     }
 
     Column(
@@ -347,22 +361,50 @@ private fun CameraCaptureView(
                     )
                 }
 
-                IconButton(
-                    onClick = {
-                        flashMode = when (flashMode) {
-                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                            else -> ImageCapture.FLASH_MODE_OFF
-                        }
-                    },
-                    modifier = Modifier.testTag("camera_flash_toggle")
-                ) {
-                    val icon = when (flashMode) {
-                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                        else -> Icons.Default.FlashOff
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            showGrid = !showGrid
+                        },
+                        modifier = Modifier.testTag("camera_grid_toggle")
+                    ) {
+                        Icon(
+                            if (showGrid) Icons.Default.GridOn else Icons.Default.GridOff,
+                            contentDescription = if (showGrid) "Hide 3x3 Grid" else "Show 3x3 Grid",
+                            tint = if (showGrid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Icon(icon, contentDescription = "Toggle Flash", tint = MaterialTheme.colorScheme.primary)
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            torchEnabled = !torchEnabled
+                        },
+                        modifier = Modifier.testTag("camera_torch_toggle")
+                    ) {
+                        Icon(
+                            Icons.Default.Highlight,
+                            contentDescription = if (torchEnabled) "Turn Torch Off" else "Turn Torch On",
+                            tint = if (torchEnabled) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            flashMode = when (flashMode) {
+                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                                else -> ImageCapture.FLASH_MODE_OFF
+                            }
+                        },
+                        modifier = Modifier.testTag("camera_flash_toggle")
+                    ) {
+                        val icon = when (flashMode) {
+                            ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                            ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                            else -> Icons.Default.FlashOff
+                        }
+                        Icon(icon, contentDescription = "Toggle Flash", tint = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
@@ -447,18 +489,42 @@ private fun CameraCaptureView(
                         color = Color(0xFFCBD5E1)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Button(onClick = onRequestCameraPermission) {
-                        Text("Allow Camera")
-                    }
+                    GlassActionButton(
+                        text = "Allow Camera",
+                        icon = Icons.Default.Camera,
+                        isPrimary = true,
+                        onClick = onRequestCameraPermission
+                    )
                 }
             }
 
-            // Document guide frame overlay
+            // Document guide frame + optional 3x3 alignment grid overlay
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val padX = size.width * 0.09f
                 val padY = size.height * 0.10f
                 val frameW = size.width - padX * 2f
                 val frameH = size.height - padY * 2f
+
+                if (showGrid) {
+                    val gridColor = Color.White.copy(alpha = 0.28f)
+                    for (i in 1..2) {
+                        val gx = padX + (frameW * i / 3f)
+                        val gy = padY + (frameH * i / 3f)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(gx, padY),
+                            end = Offset(gx, padY + frameH),
+                            strokeWidth = 1.5f
+                        )
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(padX, gy),
+                            end = Offset(padX + frameW, gy),
+                            strokeWidth = 1.5f
+                        )
+                    }
+                }
+
                 drawRoundRect(
                     color = LuminousCyan.copy(alpha = 0.75f),
                     topLeft = Offset(padX, padY),
@@ -474,6 +540,44 @@ private fun CameraCaptureView(
                         center = tap,
                         style = Stroke(width = 3f)
                     )
+                }
+            }
+
+            // Zoom Pill Controls (1x / 1.5x / 2x / 3x)
+            if (captureMode != ScannerCaptureMode.QR_BARCODE || scannedBarcodes.isEmpty()) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0x990F172A),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(1f to "1x", 1.5f to "1.5x", 2f to "2x", 3f to "3x").forEach { (ratio, label) ->
+                            val selected = kotlin.math.abs(zoomRatio - ratio) < 0.1f
+                            Surface(
+                                onClick = {
+                                    haptics.tick()
+                                    zoomRatio = ratio
+                                },
+                                shape = CircleShape,
+                                color = if (selected) LuminousCyan.copy(alpha = 0.88f) else Color.Transparent,
+                                modifier = Modifier.testTag("camera_zoom_${label.replace('.', '_')}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color(0xFF0F172A) else Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -596,35 +700,54 @@ private fun CameraCaptureView(
                         .testTag("camera_gallery_button")
                 )
 
-                Glowing3dRgbCameraOrb(
-                    onClick = {
-                        if (hasCameraPermission) {
-                            imageCapture.takePicture(
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageCapturedCallback() {
-                                    override fun onCaptureSuccess(image: ImageProxy) {
-                                        val bmp = image.toBitmap()
-                                        val rot = image.imageInfo.rotationDegrees
-                                        image.close()
-                                        val oriented = ImageProcessor.rotateBitmap(bmp, rot)
-                                        onBitmapCaptured(oriented)
-                                    }
-
-                                    override fun onError(exception: ImageCaptureException) {
-                                        onUseSampleDemoPage()
-                                    }
+                val captureAction = {
+                    if (hasCameraPermission) {
+                        imageCapture.takePicture(
+                            ContextCompat.getMainExecutor(context),
+                            object : ImageCapture.OnImageCapturedCallback() {
+                                override fun onCaptureSuccess(image: ImageProxy) {
+                                    val bmp = image.toBitmap()
+                                    val rot = image.imageInfo.rotationDegrees
+                                    image.close()
+                                    val oriented = ImageProcessor.rotateBitmap(bmp, rot)
+                                    onBitmapCaptured(oriented)
                                 }
+
+                                override fun onError(exception: ImageCaptureException) {
+                                    onUseSampleDemoPage()
+                                }
+                            }
+                        )
+                    } else {
+                        onUseSampleDemoPage()
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(70.dp)
+                        .clip(CircleShape)
+                        .border(2.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f), CircleShape)
+                        .padding(5.dp)
+                        .testTag("camera_shutter_button")
+                ) {
+                    Surface(
+                        onClick = captureAction,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Camera,
+                                contentDescription = "Capture Scan",
+                                modifier = Modifier.size(28.dp)
                             )
-                        } else {
-                            onUseSampleDemoPage()
                         }
-                    },
-                    size = 66.dp,
-                    iconSize = 30.dp,
-                    icon = Icons.Default.Camera,
-                    contentDescription = "Capture Scan",
-                    modifier = Modifier.testTag("camera_shutter_button")
-                )
+                    }
+                }
 
                 if (capturedPageCount > 0) {
                     GlassActionButton(

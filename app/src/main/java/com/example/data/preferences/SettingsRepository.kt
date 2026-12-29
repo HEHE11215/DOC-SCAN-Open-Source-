@@ -11,6 +11,7 @@ import com.example.domain.model.AppThemeMode
 import com.example.domain.model.OcrScript
 import com.example.domain.model.PdfPageSize
 import com.example.domain.model.PdfQuality
+import com.example.domain.model.ScanFilter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +22,10 @@ data class UserSettings(
     val defaultOcrScript: OcrScript = OcrScript.LATIN,
     val defaultPdfQuality: PdfQuality = PdfQuality.HIGH,
     val defaultPageSize: PdfPageSize = PdfPageSize.A4,
+    val defaultScanFilter: ScanFilter = ScanFilter.CLEAR,
+    val filenameTemplate: String = "{title}_{date}",
+    val autoCopyOcrAfterScan: Boolean = false,
+    val smoothPerformanceMode: Boolean = false,
     val defaultSearchablePdf: Boolean = true,
     val biometricLockEnabled: Boolean = false,
     val appLockPin: String = "",
@@ -36,6 +41,10 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_OCR_SCRIPT = stringPreferencesKey("default_ocr_script")
         val DEFAULT_PDF_QUALITY = stringPreferencesKey("default_pdf_quality")
         val DEFAULT_PAGE_SIZE = stringPreferencesKey("default_page_size")
+        val DEFAULT_SCAN_FILTER = stringPreferencesKey("default_scan_filter")
+        val FILENAME_TEMPLATE = stringPreferencesKey("filename_template")
+        val AUTO_COPY_OCR = booleanPreferencesKey("auto_copy_ocr_after_scan")
+        val SMOOTH_PERF_MODE = booleanPreferencesKey("smooth_performance_mode")
         val DEFAULT_SEARCHABLE_PDF = booleanPreferencesKey("default_searchable_pdf")
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         val APP_LOCK_PIN = stringPreferencesKey("app_lock_pin")
@@ -58,6 +67,12 @@ class SettingsRepository(private val context: Context) {
             defaultPageSize = prefs[Keys.DEFAULT_PAGE_SIZE]?.let {
                 runCatching { PdfPageSize.valueOf(it) }.getOrNull()
             } ?: PdfPageSize.A4,
+            defaultScanFilter = prefs[Keys.DEFAULT_SCAN_FILTER]?.let {
+                runCatching { ScanFilter.valueOf(it) }.getOrNull()
+            } ?: ScanFilter.CLEAR,
+            filenameTemplate = prefs[Keys.FILENAME_TEMPLATE] ?: "{title}_{date}",
+            autoCopyOcrAfterScan = prefs[Keys.AUTO_COPY_OCR] ?: false,
+            smoothPerformanceMode = prefs[Keys.SMOOTH_PERF_MODE] ?: false,
             defaultSearchablePdf = prefs[Keys.DEFAULT_SEARCHABLE_PDF] ?: true,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             appLockPin = prefs[Keys.APP_LOCK_PIN] ?: "",
@@ -81,6 +96,22 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDefaultPageSize(pageSize: PdfPageSize) {
         context.dataStore.edit { it[Keys.DEFAULT_PAGE_SIZE] = pageSize.name }
+    }
+
+    suspend fun setDefaultScanFilter(filter: ScanFilter) {
+        context.dataStore.edit { it[Keys.DEFAULT_SCAN_FILTER] = filter.name }
+    }
+
+    suspend fun setFilenameTemplate(template: String) {
+        context.dataStore.edit { it[Keys.FILENAME_TEMPLATE] = template }
+    }
+
+    suspend fun setAutoCopyOcrAfterScan(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_COPY_OCR] = enabled }
+    }
+
+    suspend fun setSmoothPerformanceMode(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SMOOTH_PERF_MODE] = enabled }
     }
 
     suspend fun setDefaultSearchablePdf(enabled: Boolean) {
