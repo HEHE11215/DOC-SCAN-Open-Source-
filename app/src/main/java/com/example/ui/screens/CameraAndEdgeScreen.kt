@@ -85,10 +85,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -836,7 +840,8 @@ private fun PerspectiveCropStudio(
             }
         }
 
-        // Interactive Image + Smooth Draggable 4-Corner & 4-Edge Overlay
+        // Interactive Image + Smooth Draggable 4-Corner & 4-Edge Overlay + Precision Magnifier Loupe
+        val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -847,7 +852,7 @@ private fun PerspectiveCropStudio(
             contentAlignment = Alignment.Center
         ) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = "Captured page for edge detection",
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize()
@@ -1001,6 +1006,102 @@ private fun PerspectiveCropStudio(
                         color = LuminousCyan,
                         radius = if (isDragging) 16f else 12f,
                         center = pt
+                    )
+                }
+
+                // Precision 2.6x Optical Magnifier Loupe when actively dragging any corner/edge handle
+                val activeNormPt: PointF? = when (activeHandleIndex) {
+                    0 -> quad.topLeft
+                    1 -> quad.topRight
+                    2 -> quad.bottomRight
+                    3 -> quad.bottomLeft
+                    4 -> PointF((quad.topLeft.x + quad.topRight.x) / 2f, (quad.topLeft.y + quad.topRight.y) / 2f)
+                    5 -> PointF((quad.topRight.x + quad.bottomRight.x) / 2f, (quad.topRight.y + quad.bottomRight.y) / 2f)
+                    6 -> PointF((quad.bottomLeft.x + quad.bottomRight.x) / 2f, (quad.bottomLeft.y + quad.bottomRight.y) / 2f)
+                    7 -> PointF((quad.topLeft.x + quad.bottomLeft.x) / 2f, (quad.topLeft.y + quad.bottomLeft.y) / 2f)
+                    else -> null
+                }
+                if (activeNormPt != null && imageBitmap.width > 10 && imageBitmap.height > 10) {
+                    val loupeRadius = 62.dp.toPx()
+                    val loupeDiameter = (loupeRadius * 2f).toInt().coerceAtLeast(1)
+                    val margin = 16.dp.toPx()
+                    // Position loupe on the opposite side of the preview so finger never blocks it
+                    val placeOnRight = activeNormPt.x < 0.52f
+                    val centerX = if (placeOnRight) w - margin - loupeRadius else margin + loupeRadius
+                    val centerY = margin + loupeRadius
+
+                    val srcPatchW = (imageBitmap.width / 3.4f).toInt().coerceIn(32, imageBitmap.width)
+                    val srcPatchH = (imageBitmap.height / 3.4f).toInt().coerceIn(32, imageBitmap.height)
+                    val srcCenterX = (activeNormPt.x * imageBitmap.width).toInt()
+                    val srcCenterY = (activeNormPt.y * imageBitmap.height).toInt()
+                    val srcLeft = (srcCenterX - srcPatchW / 2).coerceIn(0, (imageBitmap.width - srcPatchW).coerceAtLeast(0))
+                    val srcTop = (srcCenterY - srcPatchH / 2).coerceIn(0, (imageBitmap.height - srcPatchH).coerceAtLeast(0))
+
+                    val loupeCircle = Path().apply {
+                        addOval(
+                            Rect(
+                                left = centerX - loupeRadius,
+                                top = centerY - loupeRadius,
+                                right = centerX + loupeRadius,
+                                bottom = centerY + loupeRadius
+                            )
+                        )
+                    }
+
+                    // Drop shadow
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        radius = loupeRadius + 3.dp.toPx(),
+                        center = Offset(centerX, centerY + 3.dp.toPx())
+                    )
+
+                    clipPath(loupeCircle) {
+                        drawCircle(color = Color(0xFF0B1220), radius = loupeRadius, center = Offset(centerX, centerY))
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset(srcLeft, srcTop),
+                            srcSize = IntSize(srcPatchW, srcPatchH),
+                            dstOffset = IntOffset((centerX - loupeRadius).toInt(), (centerY - loupeRadius).toInt()),
+                            dstSize = IntSize(loupeDiameter, loupeDiameter)
+                        )
+                        // Precision crosshair reticle at exact dragged point
+                        val crossLen = 18.dp.toPx()
+                        drawLine(
+                            color = LuminousCyan,
+                            start = Offset(centerX - crossLen, centerY),
+                            end = Offset(centerX + crossLen, centerY),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        drawLine(
+                            color = LuminousCyan,
+                            start = Offset(centerX, centerY - crossLen),
+                            end = Offset(centerX, centerY + crossLen),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        drawCircle(
+                            color = RoyalBlue,
+                            radius = 4.dp.toPx(),
+                            center = Offset(centerX, centerY)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 2.dp.toPx(),
+                            center = Offset(centerX, centerY)
+                        )
+                    }
+
+                    // Crisp glass bezel ring
+                    drawCircle(
+                        color = Color.White,
+                        radius = loupeRadius,
+                        center = Offset(centerX, centerY),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                    drawCircle(
+                        color = LuminousCyan.copy(alpha = 0.85f),
+                        radius = loupeRadius - 2.dp.toPx(),
+                        center = Offset(centerX, centerY),
+                        style = Stroke(width = 1.2.dp.toPx())
                     )
                 }
             }

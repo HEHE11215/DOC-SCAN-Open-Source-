@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.CropSquare
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -93,6 +94,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -161,8 +163,15 @@ enum class DirectEditorToolMode(val label: String) {
     EYEDROPPER("Pick Color"),
     WHITEOUT_ERASER("Erase"),
     REDACT("Redact"),
+    SHAPES("Shapes"),
     HIGHLIGHTER("Highlight"),
     INK_PEN("Pen")
+}
+
+enum class DirectShapeKind(val label: String) {
+    ARROW("Arrow"),
+    RECTANGLE("Box"),
+    CIRCLE("Circle")
 }
 
 enum class TextPatchBackgroundStyle(val label: String) {
@@ -242,12 +251,22 @@ data class DirectRedactionRect(
     val bottomNorm: Float
 )
 
+data class DirectShapeAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val kind: DirectShapeKind,
+    val startNorm: Offset,
+    val endNorm: Offset,
+    val colorArgb: Int,
+    val strokeWidthNorm: Float = 0.006f
+)
+
 private data class DirectEditorSnapshot(
     val textPatches: List<DirectTextPatchItem>,
     val brushStrokes: List<DirectBrushStroke>,
     val stickyNotes: List<DirectStickyNoteItem>,
     val imageStamps: List<DirectImageStampItem>,
-    val redactionRects: List<DirectRedactionRect>
+    val redactionRects: List<DirectRedactionRect>,
+    val shapeAnnotations: List<DirectShapeAnnotation>
 )
 
 @Composable
@@ -287,9 +306,13 @@ fun DirectPdfEditorScreen(
     val stickyNotes = remember { mutableStateListOf<DirectStickyNoteItem>() }
     val imageStamps = remember { mutableStateListOf<DirectImageStampItem>() }
     val redactionRects = remember { mutableStateListOf<DirectRedactionRect>() }
+    val shapeAnnotations = remember { mutableStateListOf<DirectShapeAnnotation>() }
     val currentDragPoints = remember { mutableStateListOf<Offset>() }
     var draftRedactStart by remember { mutableStateOf<Offset?>(null) }
     var draftRedactEnd by remember { mutableStateOf<Offset?>(null) }
+    var activeShapeKind by remember { mutableStateOf(DirectShapeKind.ARROW) }
+    var draftShapeStart by remember { mutableStateOf<Offset?>(null) }
+    var draftShapeEnd by remember { mutableStateOf<Offset?>(null) }
     var vaultSignatures by remember { mutableStateOf<List<Pair<com.example.utils.SavedSignatureItem, Bitmap>>>(emptyList()) }
 
     LaunchedEffect(Unit) {
@@ -332,7 +355,8 @@ fun DirectPdfEditorScreen(
                 brushStrokes = brushStrokes.toList(),
                 stickyNotes = stickyNotes.toList(),
                 imageStamps = imageStamps.toList(),
-                redactionRects = redactionRects.toList()
+                redactionRects = redactionRects.toList(),
+                shapeAnnotations = shapeAnnotations.toList()
             )
         )
         if (undoStack.size > 30) undoStack.removeAt(0)
@@ -350,6 +374,8 @@ fun DirectPdfEditorScreen(
         imageStamps.addAll(snap.imageStamps)
         redactionRects.clear()
         redactionRects.addAll(snap.redactionRects)
+        shapeAnnotations.clear()
+        shapeAnnotations.addAll(snap.shapeAnnotations)
     }
 
     fun performUndo() {
@@ -360,7 +386,8 @@ fun DirectPdfEditorScreen(
                 brushStrokes = brushStrokes.toList(),
                 stickyNotes = stickyNotes.toList(),
                 imageStamps = imageStamps.toList(),
-                redactionRects = redactionRects.toList()
+                redactionRects = redactionRects.toList(),
+                shapeAnnotations = shapeAnnotations.toList()
             )
         )
         restoreSnapshot(undoStack.removeAt(undoStack.lastIndex))
@@ -375,7 +402,8 @@ fun DirectPdfEditorScreen(
                 brushStrokes = brushStrokes.toList(),
                 stickyNotes = stickyNotes.toList(),
                 imageStamps = imageStamps.toList(),
-                redactionRects = redactionRects.toList()
+                redactionRects = redactionRects.toList(),
+                shapeAnnotations = shapeAnnotations.toList()
             )
         )
         restoreSnapshot(redoStack.removeAt(redoStack.lastIndex))
@@ -673,7 +701,8 @@ fun DirectPdfEditorScreen(
             textPatches = textPatches,
             stickyNotes = stickyNotes,
             imageStamps = imageStamps,
-            redactionRects = redactionRects
+            redactionRects = redactionRects,
+            shapeAnnotations = shapeAnnotations
         )
         val (updatedBlocks, updatedOcr) = buildUpdatedBlocksAndOcrText(renderedBmp)
         pageBitmap = renderedBmp
@@ -681,6 +710,7 @@ fun DirectPdfEditorScreen(
         stickyNotes.clear()
         imageStamps.clear()
         redactionRects.clear()
+        shapeAnnotations.clear()
         undoStack.clear()
         redoStack.clear()
         selectedStampId = null
@@ -994,7 +1024,8 @@ fun DirectPdfEditorScreen(
                                     textPatches = textPatches,
                                     stickyNotes = stickyNotes,
                                     imageStamps = imageStamps,
-                                    redactionRects = redactionRects
+                                    redactionRects = redactionRects,
+                                    shapeAnnotations = shapeAnnotations
                                 )
                                 ShareExportHelper.shareBitmapAsJpg(
                                     context = context,
@@ -1535,6 +1566,52 @@ fun DirectPdfEditorScreen(
                                                 )
                                             }
 
+                                            DirectEditorToolMode.SHAPES -> {
+                                                detectDragGestures(
+                                                    onDragStart = { start ->
+                                                        val norm = Offset(
+                                                            (start.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                            (start.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                        )
+                                                        draftShapeStart = norm
+                                                        draftShapeEnd = norm
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        draftShapeEnd = Offset(
+                                                            (change.position.x / size.width.toFloat()).coerceIn(0f, 1f),
+                                                            (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                                        )
+                                                    },
+                                                    onDragEnd = {
+                                                        val s = draftShapeStart
+                                                        val e = draftShapeEnd
+                                                        draftShapeStart = null
+                                                        draftShapeEnd = null
+                                                        if (s != null && e != null) {
+                                                            val dist = hypot((e.x - s.x).toDouble(), (e.y - s.y).toDouble())
+                                                            if (dist > 0.015) {
+                                                                pushUndoSnapshot()
+                                                                shapeAnnotations.add(
+                                                                    DirectShapeAnnotation(
+                                                                        kind = activeShapeKind,
+                                                                        startNorm = s,
+                                                                        endNorm = e,
+                                                                        colorArgb = activeInkColorArgb,
+                                                                        strokeWidthNorm = (brushSizeNorm * 0.42f).coerceIn(0.004f, 0.016f)
+                                                                    )
+                                                                )
+                                                                haptics.tick()
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        draftShapeStart = null
+                                                        draftShapeEnd = null
+                                                    }
+                                                )
+                                            }
+
                                             DirectEditorToolMode.WHITEOUT_ERASER,
                                             DirectEditorToolMode.HIGHLIGHTER,
                                             DirectEditorToolMode.INK_PEN -> {
@@ -1589,7 +1666,7 @@ fun DirectPdfEditorScreen(
                                 val cw = size.width
                                 val ch = size.height
 
-                                // A. Render all modified in-place PDF text elements, brush strokes, sticky notes, image stamps, and redactions
+                                // A. Render all modified in-place PDF text elements, brush strokes, sticky notes, image stamps, shapes, and redactions
                                 drawEditedElementsAndStrokesOnCanvas(
                                     nativeCanvas = drawContext.canvas.nativeCanvas,
                                     canvasWidth = cw,
@@ -1598,8 +1675,27 @@ fun DirectPdfEditorScreen(
                                     textPatches = textPatches,
                                     stickyNotes = stickyNotes,
                                     imageStamps = imageStamps,
-                                    redactionRects = redactionRects
+                                    redactionRects = redactionRects,
+                                    shapeAnnotations = shapeAnnotations
                                 )
+
+                                // A1. Live geometric shape preview while dragging
+                                val ss = draftShapeStart
+                                val se = draftShapeEnd
+                                if (ss != null && se != null) {
+                                    drawDirectShapeOnNativeCanvas(
+                                        nativeCanvas = drawContext.canvas.nativeCanvas,
+                                        canvasWidth = cw,
+                                        canvasHeight = ch,
+                                        shape = DirectShapeAnnotation(
+                                            kind = activeShapeKind,
+                                            startNorm = ss,
+                                            endNorm = se,
+                                            colorArgb = activeInkColorArgb,
+                                            strokeWidthNorm = (brushSizeNorm * 0.42f).coerceIn(0.004f, 0.016f)
+                                        )
+                                    )
+                                }
 
                                 // A2. Live redaction rectangle preview while dragging
                                 val rs = draftRedactStart
@@ -2013,6 +2109,7 @@ fun DirectPdfEditorScreen(
                                         DirectEditorToolMode.EYEDROPPER -> Icons.Default.Colorize
                                         DirectEditorToolMode.WHITEOUT_ERASER -> Icons.Default.CleaningServices
                                         DirectEditorToolMode.REDACT -> Icons.Default.VisibilityOff
+                                        DirectEditorToolMode.SHAPES -> Icons.Default.CropSquare
                                         DirectEditorToolMode.HIGHLIGHTER -> Icons.Default.AutoFixHigh
                                         DirectEditorToolMode.INK_PEN -> Icons.Default.Brush
                                     }
@@ -2220,6 +2317,54 @@ fun DirectPdfEditorScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                        }
+                    } else if (activeTool == DirectEditorToolMode.SHAPES) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DirectShapeKind.entries.forEach { kind ->
+                                FilterChip(
+                                    selected = activeShapeKind == kind,
+                                    onClick = { activeShapeKind = kind },
+                                    label = { Text(kind.label) },
+                                    modifier = Modifier.testTag("direct_shape_${kind.name.lowercase()}")
+                                )
+                            }
+                            listOf(
+                                AndroidColor.rgb(220, 38, 38),
+                                AndroidColor.rgb(15, 92, 229),
+                                AndroidColor.rgb(5, 150, 105),
+                                AndroidColor.rgb(15, 23, 42)
+                            ).forEach { swatchArgb ->
+                                val isSel = activeInkColorArgb == swatchArgb
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(swatchArgb))
+                                        .border(
+                                            width = if (isSel) 2.5.dp else 1.dp,
+                                            color = if (isSel) Color.White else Color.Gray.copy(alpha = 0.4f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { activeInkColorArgb = swatchArgb }
+                                )
+                            }
+                            if (shapeAnnotations.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        pushUndoSnapshot()
+                                        shapeAnnotations.clear()
+                                    }
+                                ) {
+                                    Text("Clear (${shapeAnnotations.size})")
+                                }
                             }
                         }
                     } else if (activeTool == DirectEditorToolMode.EYEDROPPER) {
@@ -2883,7 +3028,8 @@ private fun drawEditedElementsAndStrokesOnCanvas(
     textPatches: List<DirectTextPatchItem>,
     stickyNotes: List<DirectStickyNoteItem> = emptyList(),
     imageStamps: List<DirectImageStampItem> = emptyList(),
-    redactionRects: List<DirectRedactionRect> = emptyList()
+    redactionRects: List<DirectRedactionRect> = emptyList(),
+    shapeAnnotations: List<DirectShapeAnnotation> = emptyList()
 ) {
     // 1. Render freehand brush strokes (Whiteout, Highlighter, Ink Pen)
     for (stroke in brushStrokes) {
@@ -3070,6 +3216,16 @@ private fun drawEditedElementsAndStrokesOnCanvas(
         nativeCanvas.restore()
     }
 
+    // 5b. Geometric shape annotations (Arrows, Rectangles, Circles)
+    for (shape in shapeAnnotations) {
+        drawDirectShapeOnNativeCanvas(
+            nativeCanvas = nativeCanvas,
+            canvasWidth = canvasWidth,
+            canvasHeight = canvasHeight,
+            shape = shape
+        )
+    }
+
     // 6. Final pass: permanent opaque black redactions drawn strictly on top of all elements
     if (redactionRects.isNotEmpty()) {
         val redactPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
@@ -3082,6 +3238,65 @@ private fun drawEditedElementsAndStrokesOnCanvas(
             val r = (rect.rightNorm * canvasWidth).coerceIn(l, canvasWidth)
             val b = (rect.bottomNorm * canvasHeight).coerceIn(t, canvasHeight)
             nativeCanvas.drawRect(l, t, r, b, redactPaint)
+        }
+    }
+}
+
+private fun drawDirectShapeOnNativeCanvas(
+    nativeCanvas: AndroidCanvas,
+    canvasWidth: Float,
+    canvasHeight: Float,
+    shape: DirectShapeAnnotation
+) {
+    val sx = shape.startNorm.x * canvasWidth
+    val sy = shape.startNorm.y * canvasHeight
+    val ex = shape.endNorm.x * canvasWidth
+    val ey = shape.endNorm.y * canvasHeight
+    val strokeW = (shape.strokeWidthNorm * canvasWidth).coerceAtLeast(3f)
+
+    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        color = shape.colorArgb
+        style = AndroidPaint.Style.STROKE
+        strokeWidth = strokeW
+        strokeCap = AndroidPaint.Cap.ROUND
+        strokeJoin = AndroidPaint.Join.ROUND
+    }
+
+    when (shape.kind) {
+        DirectShapeKind.RECTANGLE -> {
+            val l = min(sx, ex)
+            val t = min(sy, ey)
+            val r = max(sx, ex)
+            val b = max(sy, ey)
+            nativeCanvas.drawRoundRect(RectF(l, t, r, b), strokeW * 1.4f, strokeW * 1.4f, paint)
+        }
+        DirectShapeKind.CIRCLE -> {
+            val l = min(sx, ex)
+            val t = min(sy, ey)
+            val r = max(sx, ex)
+            val b = max(sy, ey)
+            nativeCanvas.drawOval(RectF(l, t, r, b), paint)
+        }
+        DirectShapeKind.ARROW -> {
+            nativeCanvas.drawLine(sx, sy, ex, ey, paint)
+            val angle = kotlin.math.atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+            val headLen = (strokeW * 4.5f).coerceIn(18f, 52f)
+            val spread = Math.toRadians(28.0)
+            val x1 = (ex - headLen * kotlin.math.cos(angle - spread)).toFloat()
+            val y1 = (ey - headLen * kotlin.math.sin(angle - spread)).toFloat()
+            val x2 = (ex - headLen * kotlin.math.cos(angle + spread)).toFloat()
+            val y2 = (ey - headLen * kotlin.math.sin(angle + spread)).toFloat()
+            val headPath = android.graphics.Path().apply {
+                moveTo(ex, ey)
+                lineTo(x1, y1)
+                lineTo(x2, y2)
+                close()
+            }
+            val fillPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                color = shape.colorArgb
+                style = AndroidPaint.Style.FILL
+            }
+            nativeCanvas.drawPath(headPath, fillPaint)
         }
     }
 }
@@ -3231,7 +3446,8 @@ fun renderDirectEditedPageBitmap(
     textPatches: List<DirectTextPatchItem>,
     stickyNotes: List<DirectStickyNoteItem> = emptyList(),
     imageStamps: List<DirectImageStampItem> = emptyList(),
-    redactionRects: List<DirectRedactionRect> = emptyList()
+    redactionRects: List<DirectRedactionRect> = emptyList(),
+    shapeAnnotations: List<DirectShapeAnnotation> = emptyList()
 ): Bitmap {
     val out = sourceBitmap.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = AndroidCanvas(out)
@@ -3243,7 +3459,8 @@ fun renderDirectEditedPageBitmap(
         textPatches = textPatches,
         stickyNotes = stickyNotes,
         imageStamps = imageStamps,
-        redactionRects = redactionRects
+        redactionRects = redactionRects,
+        shapeAnnotations = shapeAnnotations
     )
     return out
 }

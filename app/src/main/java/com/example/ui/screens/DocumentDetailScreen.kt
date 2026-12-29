@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
@@ -8,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,9 +50,11 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import android.speech.tts.TextToSpeech
 import androidx.compose.material.icons.filled.Approval
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragIndicator
@@ -58,9 +63,12 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -110,6 +118,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -141,8 +151,10 @@ import com.example.ui.theme.GlassActionButton
 import com.example.ui.theme.GlassScreenBackground
 import com.example.ui.theme.GlassTabItem
 import com.example.ui.theme.GlassTabs
+import com.example.ui.theme.LiquidGlassDialogShape
 import com.example.ui.theme.LuminousCyan
 import com.example.ui.theme.liquidGlassAssistChipColors
+import com.example.ui.theme.liquidGlassDialogContainerColor
 import com.example.ui.theme.liquidGlassFilterChipBorder
 import com.example.ui.viewmodel.DocuScanViewModel
 import com.example.utils.ImageProcessor
@@ -191,6 +203,8 @@ fun DocumentDetailScreen(
     var showPasswordManageDialog by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var showInsertPageDialog by remember { mutableStateOf(false) }
+    var insertPageAtStart by remember { mutableStateOf(false) }
 
     var editableOcrText by remember(doc?.ocrText) { mutableStateOf(doc?.ocrText ?: "") }
 
@@ -253,6 +267,42 @@ fun DocumentDetailScreen(
         if (destUri != null) {
             val ok = ShareExportHelper.writeTextToUri(context, editableOcrText, destUri)
             viewModel.showStatus(if (ok) "TXT exported to device storage" else "Failed to export TXT")
+        }
+    }
+
+    val insertGalleryPageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val currentDoc = doc ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            viewModel.insertPhotoUriIntoDocument(
+                docId = currentDoc.id,
+                uri = uri,
+                insertAtStart = insertPageAtStart
+            )
+        }
+    }
+
+    val insertCameraPageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        val currentDoc = doc ?: return@rememberLauncherForActivityResult
+        if (bitmap != null) {
+            viewModel.insertPhotoPageIntoDocument(
+                docId = currentDoc.id,
+                bitmap = bitmap,
+                insertAtStart = insertPageAtStart
+            )
+        }
+    }
+
+    val cameraPermissionForInsertLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            insertCameraPageLauncher.launch(null)
+        } else {
+            viewModel.showStatus("Camera permission is needed to capture a photo page")
         }
     }
 
@@ -475,7 +525,8 @@ fun DocumentDetailScreen(
                         onOpenSignatureDialog = { showSignatureDialog = true },
                         onOpenPasswordDialog = { showPasswordManageDialog = true },
                         onOpenCompressDialog = { showCompressDialog = true },
-                        onOpenReminderDialog = { showReminderDialog = true }
+                        onOpenReminderDialog = { showReminderDialog = true },
+                        onOpenInsertPageDialog = { showInsertPageDialog = true }
                     )
 
                     1 -> OcrTextDetailTab(
@@ -650,6 +701,49 @@ fun DocumentDetailScreen(
             }
         )
     }
+
+    if (showInsertPageDialog) {
+        InsertPageDialog(
+            pageCount = pages.size,
+            insertAtStart = insertPageAtStart,
+            onPositionChange = { insertPageAtStart = it },
+            onDismiss = { showInsertPageDialog = false },
+            onInsertBlank = {
+                showInsertPageDialog = false
+                viewModel.insertBlankOrLinedPageIntoDocument(
+                    docId = currentDoc.id,
+                    isLined = false,
+                    insertAtStart = insertPageAtStart
+                )
+            },
+            onInsertLined = {
+                showInsertPageDialog = false
+                viewModel.insertBlankOrLinedPageIntoDocument(
+                    docId = currentDoc.id,
+                    isLined = true,
+                    insertAtStart = insertPageAtStart
+                )
+            },
+            onCaptureCamera = {
+                showInsertPageDialog = false
+                val hasCam = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCam) {
+                    insertCameraPageLauncher.launch(null)
+                } else {
+                    cameraPermissionForInsertLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onPickGallery = {
+                showInsertPageDialog = false
+                insertGalleryPageLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }
+        )
+    }
 }
 
 @Composable
@@ -666,7 +760,8 @@ private fun PdfPagesViewerTab(
     onOpenSignatureDialog: () -> Unit,
     onOpenPasswordDialog: () -> Unit,
     onOpenCompressDialog: () -> Unit,
-    onOpenReminderDialog: () -> Unit
+    onOpenReminderDialog: () -> Unit,
+    onOpenInsertPageDialog: () -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalHaptics.current
@@ -676,6 +771,20 @@ private fun PdfPagesViewerTab(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var draggingPageIndex by remember { mutableStateOf<Int?>(null) }
     var dragAccumX by remember { mutableFloatStateOf(0f) }
+    var isDarkInvertReading by remember { mutableStateOf(false) }
+
+    val nightInvertColorFilter = remember {
+        ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    -0.86f, 0f, 0f, 0f, 240f,
+                    0f, -0.86f, 0f, 0f, 244f,
+                    0f, 0f, -0.84f, 0f, 249f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+    }
 
     var renderedBitmaps by remember(doc.pdfFilePath, doc.updatedAt, pages.size) {
         mutableStateOf<List<Bitmap>>(emptyList())
@@ -731,6 +840,44 @@ private fun PdfPagesViewerTab(
                     )
                 },
                 modifier = Modifier.testTag("doc_ai_studio_chip")
+            )
+            AssistChip(
+                onClick = onOpenInsertPageDialog,
+                label = { Text("Insert Page", fontWeight = FontWeight.SemiBold) },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(false),
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.NoteAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_insert_page_button")
+            )
+            AssistChip(
+                onClick = {
+                    haptics.tick()
+                    isDarkInvertReading = !isDarkInvertReading
+                },
+                label = {
+                    Text(
+                        if (isDarkInvertReading) "Night Read: On" else "Night Read",
+                        fontWeight = if (isDarkInvertReading) FontWeight.Bold else FontWeight.Medium
+                    )
+                },
+                colors = liquidGlassAssistChipColors(),
+                border = liquidGlassFilterChipBorder(isDarkInvertReading),
+                leadingIcon = {
+                    Icon(
+                        if (isDarkInvertReading) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = null,
+                        tint = if (isDarkInvertReading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("doc_dark_invert_button")
             )
             AssistChip(
                 onClick = {
@@ -976,6 +1123,7 @@ private fun PdfPagesViewerTab(
                                         bitmap = thumb.asImageBitmap(),
                                         contentDescription = "Drag Page ${idx + 1} to reorder",
                                         contentScale = ContentScale.Crop,
+                                        colorFilter = if (isDarkInvertReading) nightInvertColorFilter else null,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -1201,9 +1349,10 @@ private fun PdfPagesViewerTab(
                             bitmap = bitmap.asImageBitmap(),
                             contentDescription = "Rendered PDF Page ${index + 1}",
                             contentScale = ContentScale.FillWidth,
+                            colorFilter = if (isDarkInvertReading) nightInvertColorFilter else null,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color.White)
+                                .background(if (isDarkInvertReading) Color(0xFF151923) else Color.White)
                         )
                     }
                 }
@@ -2623,5 +2772,104 @@ private fun ReminderExpiryDialog(
         }
     )
 }
+
+@Composable
+private fun InsertPageDialog(
+    pageCount: Int,
+    insertAtStart: Boolean,
+    onPositionChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onInsertBlank: () -> Unit,
+    onInsertLined: () -> Unit,
+    onCaptureCamera: () -> Unit,
+    onPickGallery: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = LiquidGlassDialogShape,
+        containerColor = liquidGlassDialogContainerColor(),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Default.NoteAdd,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Insert Page into PDF", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Add a fresh page to this $pageCount-page PDF and rebuild automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !insertAtStart,
+                        onClick = { onPositionChange(false) },
+                        label = { Text("Add at End") },
+                        modifier = Modifier.weight(1f).testTag("insert_page_end_chip")
+                    )
+                    FilterChip(
+                        selected = insertAtStart,
+                        onClick = { onPositionChange(true) },
+                        label = { Text("Insert as Page 1") },
+                        modifier = Modifier.weight(1f).testTag("insert_page_start_chip")
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onInsertBlank,
+                    modifier = Modifier.fillMaxWidth().testTag("insert_blank_page_button")
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Blank White Page (A4)")
+                }
+
+                FilledTonalButton(
+                    onClick = onInsertLined,
+                    modifier = Modifier.fillMaxWidth().testTag("insert_lined_page_button")
+                ) {
+                    Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Lined Notebook Page (A4)")
+                }
+
+                Button(
+                    onClick = onCaptureCamera,
+                    modifier = Modifier.fillMaxWidth().testTag("insert_camera_page_button")
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Take Camera Photo")
+                }
+
+                OutlinedButton(
+                    onClick = onPickGallery,
+                    modifier = Modifier.fillMaxWidth().testTag("insert_gallery_page_button")
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pick Photo from Gallery")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
 
 

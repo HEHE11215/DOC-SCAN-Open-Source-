@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +52,8 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
@@ -91,6 +97,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -183,6 +190,7 @@ fun LibraryScreen(
     var showPickDocForDirectEdit by remember { mutableStateOf(false) }
     var pendingUnlockFolder by remember { mutableStateOf<FolderEntity?>(null) }
     var previewDocId by remember { mutableStateOf<String?>(null) }
+    var showExpandedQuickBars by rememberSaveable { mutableStateOf(false) }
 
     val directEditImagesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15)
@@ -414,126 +422,217 @@ fun LibraryScreen(
                     }
                 }
 
-                // Liquid Glass Hero Card: Direct PDF Editor ("Hold" + "Merge" + "Flow" verbs)
-                DynamicRgbGlowCard(
-                    cornerRadius = 20.dp,
+                // Clean Compact Single-Row Action Bar with 1-tap expand for Studio & Tools
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .testTag("hero_direct_pdf_editor_banner")
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    DynamicRgbChip(
+                        text = "Edit PDF",
+                        icon = Icons.Default.EditNote,
+                        height = 38.dp,
+                        testTag = "compact_edit_pdf_button",
+                        onClick = {
+                            if (documents.size == 1) {
+                                onOpenDirectPdfEditor(documents.first().id, 0)
+                            } else if (documents.isNotEmpty()) {
+                                showPickDocForDirectEdit = true
+                            } else {
+                                directEditPdfLauncher.launch(arrayOf("application/pdf"))
+                            }
+                        }
+                    )
+                    AssistChip(
+                        onClick = { onLaunchScanner(ScannerCaptureMode.STANDARD_BATCH) },
+                        label = { Text("Scan", fontWeight = FontWeight.SemiBold) },
+                        shape = CircleShape,
+                        colors = liquidGlassAssistChipColors(),
+                        border = liquidGlassFilterChipBorder(false),
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.CameraAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("compact_scan_button")
+                    )
+                    AssistChip(
+                        onClick = onPickGalleryImages,
+                        label = { Text("Import") },
+                        shape = CircleShape,
+                        colors = liquidGlassAssistChipColors(),
+                        border = liquidGlassFilterChipBorder(false),
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.PhotoLibrary,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("compact_import_button")
+                    )
+                    AssistChip(
+                        onClick = {
+                            haptics.tick()
+                            showExpandedQuickBars = !showExpandedQuickBars
+                        },
+                        label = {
+                            Text(
+                                if (showExpandedQuickBars) "Less" else "Tools",
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
+                        shape = CircleShape,
+                        colors = liquidGlassAssistChipColors(),
+                        border = liquidGlassFilterChipBorder(showExpandedQuickBars),
+                        trailingIcon = {
+                            Icon(
+                                if (showExpandedQuickBars) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (showExpandedQuickBars) "Collapse quick bars" else "Expand quick bars",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("library_toggle_compact_bars")
+                    )
+                }
+
+                // Collapsible Full Studio Hero Card & Quick Tools Bar
+                AnimatedVisibility(
+                    visible = showExpandedQuickBars,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Liquid Glass Hero Card: Direct PDF Editor
+                        DynamicRgbGlowCard(
+                            cornerRadius = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("hero_direct_pdf_editor_banner")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                LiquidGlassIconPill(
-                                    icon = Icons.Default.EditNote,
-                                    contentDescription = "Direct PDF Editor",
-                                    size = 38.dp,
-                                    tinted = true
-                                )
-                                Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = "Direct PDF Editor",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
+                                        LiquidGlassIconPill(
+                                            icon = Icons.Default.EditNote,
+                                            contentDescription = "Direct PDF Editor",
+                                            size = 38.dp,
+                                            tinted = true
                                         )
-                                        GlassBadge(text = "STUDIO")
+                                        Column {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Direct PDF Editor",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                GlassBadge(text = "STUDIO")
+                                            }
+                                            Text(
+                                                text = "Edit text, names, signatures & annotations directly on any PDF",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = "Edit text, names, signatures & annotations directly on any PDF",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GlassMergeActionButton(
+                                        text = "Edit PDF Studio",
+                                        icon = Icons.Default.EditNote,
+                                        height = 42.dp,
+                                        testTag = "hero_direct_edit_pdf_button",
+                                        onClick = {
+                                            if (documents.size == 1) {
+                                                onOpenDirectPdfEditor(documents.first().id, 0)
+                                            } else if (documents.isNotEmpty()) {
+                                                showPickDocForDirectEdit = true
+                                            } else {
+                                                directEditPdfLauncher.launch(arrayOf("application/pdf"))
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1.32f)
+                                    )
+                                    GlassActionButton(
+                                        text = "Import PDF",
+                                        icon = Icons.Default.FileUpload,
+                                        isPrimary = false,
+                                        height = 42.dp,
+                                        onClick = {
+                                            directEditPdfLauncher.launch(arrayOf("application/pdf"))
+                                        },
+                                        modifier = Modifier
+                                            .weight(0.88f)
+                                            .testTag("hero_direct_open_pdf_button")
                                     )
                                 }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            GlassMergeActionButton(
-                                text = "Edit PDF Studio",
-                                icon = Icons.Default.EditNote,
-                                height = 42.dp,
-                                testTag = "hero_direct_edit_pdf_button",
-                                onClick = {
-                                    if (documents.size == 1) {
-                                        onOpenDirectPdfEditor(documents.first().id, 0)
-                                    } else if (documents.isNotEmpty()) {
-                                        showPickDocForDirectEdit = true
-                                    } else {
-                                        directEditPdfLauncher.launch(arrayOf("application/pdf"))
-                                    }
-                                },
-                                modifier = Modifier.weight(1.32f)
+                        // Unified Liquid Glass Action Bar (Scan | Import | ID | QR)
+                        GlassButtonGroup(
+                            height = 42.dp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                            actions = listOf(
+                                GlassGroupAction(
+                                    label = "Scan",
+                                    icon = Icons.Default.CameraAlt,
+                                    isPrimary = true,
+                                    testTag = "hero_camera_scan_button",
+                                    onClick = { onLaunchScanner(ScannerCaptureMode.STANDARD_BATCH) }
+                                ),
+                                GlassGroupAction(
+                                    label = "Import",
+                                    icon = Icons.Default.PhotoLibrary,
+                                    testTag = "hero_import_images_button",
+                                    onClick = onPickGalleryImages
+                                ),
+                                GlassGroupAction(
+                                    label = "ID Card",
+                                    icon = Icons.Default.Badge,
+                                    onClick = { onLaunchScanner(ScannerCaptureMode.ID_CARD) }
+                                ),
+                                GlassGroupAction(
+                                    label = "QR",
+                                    icon = Icons.Default.QrCodeScanner,
+                                    onClick = { onLaunchScanner(ScannerCaptureMode.QR_BARCODE) }
+                                )
                             )
-                            GlassActionButton(
-                                text = "Import PDF",
-                                icon = Icons.Default.FileUpload,
-                                isPrimary = false,
-                                height = 42.dp,
-                                onClick = {
-                                    directEditPdfLauncher.launch(arrayOf("application/pdf"))
-                                },
-                                modifier = Modifier
-                                    .weight(0.88f)
-                                    .testTag("hero_direct_open_pdf_button")
-                            )
-                        }
+                        )
                     }
                 }
-
-                // "Share" verb: Unified Liquid Glass Action Bar (Scan | Import | ID | QR)
-                GlassButtonGroup(
-                    height = 42.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
-                    actions = listOf(
-                        GlassGroupAction(
-                            label = "Scan",
-                            icon = Icons.Default.CameraAlt,
-                            isPrimary = true,
-                            testTag = "hero_camera_scan_button",
-                            onClick = { onLaunchScanner(ScannerCaptureMode.STANDARD_BATCH) }
-                        ),
-                        GlassGroupAction(
-                            label = "Import",
-                            icon = Icons.Default.PhotoLibrary,
-                            testTag = "hero_import_images_button",
-                            onClick = onPickGalleryImages
-                        ),
-                        GlassGroupAction(
-                            label = "ID Card",
-                            icon = Icons.Default.Badge,
-                            onClick = { onLaunchScanner(ScannerCaptureMode.ID_CARD) }
-                        ),
-                        GlassGroupAction(
-                            label = "QR",
-                            icon = Icons.Default.QrCodeScanner,
-                            onClick = { onLaunchScanner(ScannerCaptureMode.QR_BARCODE) }
-                        )
-                    )
-                )
 
                 // Frosted Liquid Glass Search Pill
                 OutlinedTextField(

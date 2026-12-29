@@ -34,6 +34,7 @@ import com.example.utils.OcrAndBarcodeEngine
 import com.example.utils.PdfEngine
 import com.example.utils.PdfPageInput
 import com.example.utils.ShareExportHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class ScannerCaptureMode(val label: String) {
@@ -1692,6 +1694,122 @@ class DocuScanViewModel(
                 showStatus("Could not save changes to PDF")
             }
         }
+    }
+
+    fun insertBlankOrLinedPageIntoDocument(
+        docId: String,
+        isLined: Boolean,
+        insertAtStart: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _scanSession.update {
+                it.copy(isProcessing = true, processingMessage = if (isLined) "Adding lined page to PDF..." else "Adding blank page to PDF...")
+            }
+            val bitmap = withContext(Dispatchers.Default) {
+                createBlankOrLinedPageBitmap(isLined = isLined)
+            }
+            val updatedDoc = documentRepository.insertPageIntoDocument(
+                docId = docId,
+                pageBitmap = bitmap,
+                insertAtStart = insertAtStart
+            )
+            _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+            if (updatedDoc != null) {
+                val label = if (isLined) "lined note page" else "blank page"
+                val where = if (insertAtStart) "as Page 1" else "at end (${updatedDoc.pageCount} pages)"
+                showStatus("Inserted $label $where")
+                onDone()
+            } else {
+                showStatus("Could not insert page into PDF")
+            }
+        }
+    }
+
+    fun insertPhotoPageIntoDocument(
+        docId: String,
+        bitmap: Bitmap,
+        insertAtStart: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _scanSession.update {
+                it.copy(isProcessing = true, processingMessage = "Inserting photo page into PDF...")
+            }
+            val updatedDoc = documentRepository.insertPageIntoDocument(
+                docId = docId,
+                pageBitmap = bitmap,
+                insertAtStart = insertAtStart
+            )
+            _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+            if (updatedDoc != null) {
+                val where = if (insertAtStart) "as Page 1" else "at end (${updatedDoc.pageCount} pages)"
+                showStatus("Inserted photo page $where")
+                onDone()
+            } else {
+                showStatus("Could not insert photo page into PDF")
+            }
+        }
+    }
+
+    fun insertPhotoUriIntoDocument(
+        docId: String,
+        uri: Uri,
+        insertAtStart: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _scanSession.update {
+                it.copy(isProcessing = true, processingMessage = "Loading image and rebuilding PDF...")
+            }
+            val bmp = ImageProcessor.loadBitmapFromUri(appContext, uri, maxDim = 2048)
+            if (bmp == null) {
+                _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+                showStatus("Could not read selected image")
+                return@launch
+            }
+            val updatedDoc = documentRepository.insertPageIntoDocument(
+                docId = docId,
+                pageBitmap = bmp,
+                insertAtStart = insertAtStart
+            )
+            _scanSession.update { it.copy(isProcessing = false, processingMessage = "") }
+            if (updatedDoc != null) {
+                val where = if (insertAtStart) "as Page 1" else "at end (${updatedDoc.pageCount} pages)"
+                showStatus("Inserted photo page $where")
+                onDone()
+            } else {
+                showStatus("Could not insert photo page into PDF")
+            }
+        }
+    }
+
+    private fun createBlankOrLinedPageBitmap(isLined: Boolean): Bitmap {
+        val width = 1240
+        val height = 1754
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        if (isLined) {
+            val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#CBD5E1")
+                strokeWidth = 2f
+            }
+            val marginPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#FCA5A5")
+                strokeWidth = 2.5f
+            }
+            val topHeaderY = 170f
+            val lineSpacing = 54f
+            var y = topHeaderY
+            while (y < height - 110f) {
+                canvas.drawLine(84f, y, width - 84f, y, linePaint)
+                y += lineSpacing
+            }
+            // Subtle vertical notebook margin
+            canvas.drawLine(162f, 84f, 162f, height - 84f, marginPaint)
+        }
+        return bmp
     }
 
     // --- Gemini AI Intelligence Actions ---

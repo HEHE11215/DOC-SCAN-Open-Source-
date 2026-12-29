@@ -432,6 +432,47 @@ class DocumentRepository(
         )
     }
 
+    /**
+     * Inserts a new page bitmap (blank, lined, camera, or gallery photo) into an existing document
+     * at either the beginning (Page 1) or end, then rebuilds the PDF and updates metadata.
+     */
+    suspend fun insertPageIntoDocument(
+        docId: String,
+        pageBitmap: Bitmap,
+        insertAtStart: Boolean = false
+    ): ScannedDocumentEntity? = withContext(Dispatchers.IO) {
+        val existingPages = documentDao.getPagesForDocument(docId).sortedBy { it.pageIndex }
+        val savedFile = ImageProcessor.saveBitmapToInternalFile(
+            context = context,
+            bitmap = pageBitmap,
+            prefix = "inserted_${docId}_${System.currentTimeMillis() % 100000}",
+            quality = 94
+        )
+        val newPage = ScannedPageEntity(
+            id = "page_${UUID.randomUUID().toString().replace("-", "").take(14)}",
+            documentId = docId,
+            pageIndex = if (insertAtStart) 0 else existingPages.size,
+            originalImagePath = savedFile.absolutePath,
+            processedImagePath = savedFile.absolutePath,
+            filterName = ScanFilter.ORIGINAL.name,
+            brightness = 0f,
+            contrast = 1f,
+            rotationDegrees = 0,
+            ocrText = "",
+            ocrBlocksJson = "[]",
+            createdAt = System.currentTimeMillis()
+        )
+        val combined = if (insertAtStart) {
+            listOf(newPage) + existingPages
+        } else {
+            existingPages + newPage
+        }.mapIndexed { idx, p -> p.copy(pageIndex = idx) }
+
+        documentDao.deletePagesForDocument(docId)
+        documentDao.upsertPages(combined)
+        rebuildDocumentPdf(docId)
+    }
+
     suspend fun applyFilterToSavedDocument(
         docId: String,
         targetFilter: ScanFilter
